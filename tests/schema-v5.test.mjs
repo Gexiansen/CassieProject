@@ -137,6 +137,28 @@ assert.equal(currentQuality.coveredDays,1);
 assert.equal(currentQuality.missingDays,0);
 assert.equal(currentQuality.coveragePercent,100);
 assert.deepEqual({...vm.runInContext("monthProgress('2026-07','2026-07-15')",context)},{monthDays:31,elapsedDays:15,elapsedPercent:15/31*100});
+context.trendRecords=[
+  {date:'2026-01-05',amountCents:1000},
+  {date:'2026-03-05',amountCents:3000},
+  {date:'2026-07-05',amountCents:2000},
+  {date:'2026-08-10',amountCents:800},
+  {date:'2026-08-20',amountCents:9000},
+  {date:'2026-09-01',amountCents:10000},
+];
+const annualTrend=JSON.parse(vm.runInContext("JSON.stringify(annualSpendingTrend(trendRecords,2026,'2026-08-12'))",context));
+assert.equal(annualTrend.months.length,8);
+assert.equal(annualTrend.months[1].amountCents,null);
+assert.equal(annualTrend.months[7].amountCents,800);
+assert.equal(annualTrend.months[7].partial,true);
+assert.equal(annualTrend.dataMonthCount,4);
+assert.equal(annualTrend.completeMonthCount,3);
+assert.equal(annualTrend.highestComplete.month,3);
+assert.equal(annualTrend.latestComplete.month,7);
+assert.equal(annualTrend.medianRecentCompleteCents,2000);
+const historicalTrend=JSON.parse(vm.runInContext("JSON.stringify(annualSpendingTrend(trendRecords,2025,'2026-08-12'))",context));
+assert.equal(historicalTrend.months.length,12);
+assert.equal(historicalTrend.months.every(item=>item.amountCents===null&&!item.partial),true);
+assert.equal(vm.runInContext("annualSpendingTrend(trendRecords,2027,'2026-08-12').months.length",context),0);
 context.ordinarySamples=[
   {spendingType:'fixed',projectId:''},
   {spendingType:'exceptional',projectId:''},
@@ -201,6 +223,9 @@ const beneficiarySummary=vm.runInContext('beneficiaryBreakdown(beneficiaryRecord
 assert.equal(beneficiarySummary.totalCents,35000);
 assert.equal(beneficiarySummary.items.map(item=>item.id).join(','),'wife,family');
 assert.equal(beneficiarySummary.items[1].percent.toFixed(1),'42.9');
+assert.equal(vm.runInContext("beneficiaryColor('wife')",context),'#ec4899');
+assert.equal(vm.runInContext("beneficiaryColor('custom-member')===beneficiaryColor('custom-member')",context),true);
+assert.notEqual(vm.runInContext("beneficiaryColor('custom-member')",context),vm.runInContext("beneficiaryColor('another-member')",context));
 
 context.quickSceneRecords=[
   {spendingType:'flexible',beneficiaryId:'family',projectId:'',note:'买菜',date:'2026-07-19',updatedAt:'2026-07-19T10:00:00.000Z'},

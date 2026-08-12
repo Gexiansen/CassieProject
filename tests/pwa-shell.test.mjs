@@ -15,7 +15,7 @@ const context=vm.createContext({
   },
   caches:{
     open:async name=>{opened.push(name);return {addAll:async files=>cachedShell.push(...files),put:async(key,value)=>{cachePuts.push({key,value});}};},
-    keys:async()=>['cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6','cassie-account-v5-20260722-1','cassie-account-v5-20260724-1','cassie-account-v5-20260725-1','cassie-account-v5-20260729-1','cassie-account-v5-20260729-2','cassie-account-v5-20260730-1','cassie-account-v5-20260730-2','cassie-account-v5-20260731-1','cassie-account-v5-20260801-2'],
+    keys:async()=>['cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6','cassie-account-v5-20260722-1','cassie-account-v5-20260724-1','cassie-account-v5-20260725-1','cassie-account-v5-20260729-1','cassie-account-v5-20260729-2','cassie-account-v5-20260730-1','cassie-account-v5-20260730-2','cassie-account-v5-20260731-1','cassie-account-v5-20260801-2','cassie-account-v5-20260807-1'],
     delete:async name=>{deleted.push(name);return true;},
     match:async request=>request==='./index.html'?cachedIndex:String(request.url||request).endsWith('/styles.css')?cachedAsset:null,
   },
@@ -25,7 +25,7 @@ vm.runInContext(await readFile(new URL('../docs/sw.js',import.meta.url),'utf8'),
 let installPromise;
 listeners.install({waitUntil:promise=>{installPromise=promise;}});
 await installPromise;
-assert.deepEqual(opened,['cassie-account-v5-20260807-1']);
+assert.deepEqual(opened,['cassie-account-v5-20260812-1']);
 assert.equal(cachedShell.includes('./styles.css'),true);
 assert.equal(cachedShell.includes('./js/model.js'),true);
 assert.equal(cachedShell.includes('./js/storage.js'),true);
@@ -37,7 +37,7 @@ for(const entry of cachedShell){
 let activatePromise;
 listeners.activate({waitUntil:promise=>{activatePromise=promise;}});
 await activatePromise;
-assert.deepEqual(deleted,['cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6','cassie-account-v5-20260722-1','cassie-account-v5-20260724-1','cassie-account-v5-20260725-1','cassie-account-v5-20260729-1','cassie-account-v5-20260729-2','cassie-account-v5-20260730-1','cassie-account-v5-20260730-2','cassie-account-v5-20260731-1','cassie-account-v5-20260801-2']);
+assert.deepEqual(deleted,['cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6','cassie-account-v5-20260722-1','cassie-account-v5-20260724-1','cassie-account-v5-20260725-1','cassie-account-v5-20260729-1','cassie-account-v5-20260729-2','cassie-account-v5-20260730-1','cassie-account-v5-20260730-2','cassie-account-v5-20260731-1','cassie-account-v5-20260801-2','cassie-account-v5-20260807-1']);
 
 const appSource=await readFile(new URL('../docs/js/app.js',import.meta.url),'utf8');
 const stylesSource=await readFile(new URL('../docs/styles.css',import.meta.url),'utf8');
@@ -52,6 +52,11 @@ assert.match(appSource,/aria-current="page"/);
 assert.match(appSource,/showPlanningPeriod=state\.tab==='planning'&&\(state\.planningView==='budget'\|\|state\.planningView==='summary'\)/);
 assert.match(appSource,/time-pace/);
 assert.match(appSource,/monthProgress\(key,todayStr\(\)\)/);
+assert.match(appSource,/annualSpendingTrend\(state\.records,state\.year,todayStr\(\)\)/);
+assert.match(appSource,/role="img" aria-labelledby="annualTrendTitle annualTrendDesc"/);
+assert.match(appSource,/Math\.min\(100,item\.percent\)/);
+assert.match(appSource,/beneficiaryColor\(item\.id\)/);
+assert.doesNotMatch(appSource,/item\.amountCents\/max\*100/);
 assert.doesNotMatch(appSource,/data-action="set-view"/);
 assert.match(appSource,/REVIEW_DRAFTS_KEY='cassie_review_drafts_v1'/);
 assert.match(appSource,/function requestCloseModals/);
@@ -96,6 +101,16 @@ assert.match(stylesSource,/\.record-note-hint\{/);
 assert.match(stylesSource,/\.record-note-suggestions\{/);
 assert.match(stylesSource,/\.review-summary small\{/);
 assert.doesNotMatch(stylesSource,/color:#94a3b8/);
+const trendHelper=appSource.slice(appSource.indexOf('function trendSummaryMarkup'),appSource.indexOf('/* ============ 渲染主界面'));
+const trendContext=vm.createContext({Math,fmt:value=>(value/100).toFixed(2),calendarAmountLabel:value=>String(value),esc:value=>String(value)});
+vm.runInContext(trendHelper,trendContext);
+trendContext.trend={year:2026,months:[{month:1,amountCents:1000,partial:false,asOfDay:null},{month:2,amountCents:null,partial:false,asOfDay:null},{month:3,amountCents:2000,partial:true,asOfDay:12}],dataMonthCount:2,completeMonthCount:1,highestComplete:{month:1,amountCents:1000},latestComplete:{month:1,amountCents:1000},medianRecentCompleteCents:null};
+const trendMarkup=vm.runInContext('trendSVG(trend)',trendContext);
+assert.match(trendMarkup,/role="img"/);
+assert.match(trendMarkup,/<title id="annualTrendTitle">2026年总支出趋势<\/title>/);
+assert.match(trendMarkup,/2月无数据/);
+assert.match(trendMarkup,/浅色描边柱为3月未完整数据，金额截至12日/);
+assert.doesNotMatch(trendMarkup,/4月/);
 const keyboardHelper=appSource.slice(appSource.indexOf('function recordKeyboardViewportState'),appSource.indexOf('function syncRecordViewport'));
 const keyboardContext=vm.createContext({});
 vm.runInContext(`const RECORD_KEYBOARD_OPEN_GAP=140,RECORD_KEYBOARD_CLOSE_GAP=80;${keyboardHelper}`,keyboardContext);

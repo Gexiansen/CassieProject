@@ -126,19 +126,20 @@ function cashflowObservations(metrics){
 }
 
 /* ============ 图表(纯SVG) ============ */
-function trendSVG(){
-  const arr=Array(12).fill(0);
-  state.records.forEach(r=>{const[y,m]=r.date.split('-').map(Number);if(y===state.year)arr[m-1]+=r.amountCents;});
-  const max=Math.max(1,...arr);
-  const W=340,H=190,pL=34,pR=10,pT=10,pB=30,cw=W-pL-pR,ch=H-pT-pB,base=pT+ch;
-  const X=i=>pL+i*cw/11, Y=v=>base-(v/max)*ch;
-  const points=arr.map((value,index)=>`${X(index)},${Y(value)}`).join(' '),area=`M${pL},${base} L${points.split(' ').join(' L')} L${pL+cw},${base} Z`;
-  let grid='';for(let g=0;g<=3;g++){const y=pT+ch*g/3;grid+=`<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" stroke="#f1f5f9" stroke-width="1"/>`;}
-  let labels='';arr.forEach((a,i)=>{if(i%2===0)labels+=`<text x="${X(i)}" y="${H-8}" font-size="10" fill="#64748b" text-anchor="middle">${i+1}月</text>`;});
-  const dots=arr.map((value,index)=>`<circle cx="${X(index)}" cy="${Y(value)}" r="2.5" fill="#6366f1"/>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">
-    <defs><linearGradient id="gE" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#818cf8" stop-opacity=".35"/><stop offset="100%" stop-color="#818cf8" stop-opacity="0"/></linearGradient></defs>
-    ${grid}<path d="${area}" fill="url(#gE)"/><polyline points="${points}" fill="none" stroke="#6366f1" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>${dots}${labels}</svg>`;
+function trendSummaryMarkup(trend){
+  const stats=[];
+  if(trend.completeMonthCount>=2&&trend.highestComplete)stats.push(`<div><span>最高完整月 · ${trend.highestComplete.month}月</span><b>¥${fmt(trend.highestComplete.amountCents)}</b></div>`);
+  if(trend.latestComplete)stats.push(`<div><span>最近完整月 · ${trend.latestComplete.month}月</span><b>¥${fmt(trend.latestComplete.amountCents)}</b></div>`);
+  if(trend.medianRecentCompleteCents!==null)stats.push(`<div><span>最近3个有记录的完整月</span><b>中位数 ¥${fmt(trend.medianRecentCompleteCents)}</b></div>`);
+  const partial=trend.months.find(item=>item.partial),partialNote=partial?(partial.amountCents===null?`${partial.month}月截至${partial.asOfDay}日暂无记录。`:`浅色描边柱为${partial.month}月未完整数据，金额截至${partial.asOfDay}日。`):'';
+  return `${stats.length?`<div class="trend-summary">${stats.join('')}</div>`:''}<p class="trend-note">“—”表示无数据，不按零支出计算。${partialNote}</p>`;
+}
+function trendSVG(trend){
+  const values=trend.months.filter(item=>item.amountCents!==null).map(item=>item.amountCents),max=Math.max(1,...values),W=340,H=196,pL=42,pR=6,pT=12,pB=28,cw=W-pL-pR,ch=H-pT-pB,base=pT+ch,slot=cw/trend.months.length,barWidth=Math.min(20,Math.max(10,slot*.56)),Y=value=>base-value/max*ch;
+  const grid=[max,Math.round(max/2),0].map(value=>{const y=Y(value);return `<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/><text x="${pL-5}" y="${y}" font-size="9" fill="#64748b" text-anchor="end" dominant-baseline="middle">${value?`¥${calendarAmountLabel(value)}`:'0'}</text>`;}).join('');
+  const bars=trend.months.map((item,index)=>{const x=pL+slot*index+(slot-barWidth)/2,center=x+barWidth/2,label=`${item.month}月${item.amountCents===null?'无数据':`${item.partial?`截至${item.asOfDay}日`:''}支出 ${fmt(item.amountCents)} 元`}`;if(item.amountCents===null)return `<g><title>${esc(label)}</title><text x="${center}" y="${base-6}" font-size="11" fill="#94a3b8" text-anchor="middle">—</text></g>`;const height=Math.max(3,base-Y(item.amountCents)),y=base-height,style=item.partial?'fill="#e0e7ff" stroke="#6366f1" stroke-width="1.5"':'fill="#818cf8"';return `<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" rx="4" ${style}><title>${esc(label)}</title></rect>`;}).join('');
+  const labels=trend.months.map((item,index)=>`<text x="${pL+slot*index+slot/2}" y="${H-8}" font-size="9" fill="#64748b" text-anchor="middle">${item.month}月</text>`).join(''),description=`统计总支出，包含专项和专项突发。${trend.months.map(item=>`${item.month}月${item.amountCents===null?'无数据':`${item.partial?`截至${item.asOfDay}日`:''}${fmt(item.amountCents)}元`}`).join('；')}。`;
+  return `<svg class="trend-chart" role="img" aria-labelledby="annualTrendTitle annualTrendDesc" viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" focusable="false"><title id="annualTrendTitle">${trend.year}年总支出趋势</title><desc id="annualTrendDesc">${esc(description)}</desc>${grid}${bars}${labels}</svg>${trendSummaryMarkup(trend)}`;
 }
 /* ============ 渲染主界面 ============ */
 function render(){
@@ -229,8 +230,8 @@ function renderGoalsPlanning(){
 }
 
 function renderReviewQuality(metrics){
-  const quality=metrics.quality,drivers=quality.topDrivers,max=drivers[0]?.amountCents||1;
-  const rows=drivers.length?drivers.map(item=>`<div class="bar-item"><div class="row"><span class="l">${esc(item.label)}<span class="cat"> · ${item.count}笔 · ${item.percent.toFixed(1)}％</span></span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track"><div class="fill" style="width:${item.amountCents/max*100}%;background:#818cf8"></div></div></div>`).join(''):'<div class="empty" style="padding:10px 0">还没有可分析的支出</div>';
+  const quality=metrics.quality,drivers=quality.topDrivers;
+  const rows=drivers.length?drivers.map(item=>`<div class="bar-item"><div class="row"><span class="l">${esc(item.label)}<span class="cat"> · ${item.count}笔 · ${item.percent.toFixed(1)}％</span></span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${Math.min(100,item.percent)}%;background:#818cf8"></div></div></div>`).join(''):'<div class="empty" style="padding:10px 0">还没有可分析的支出</div>';
   return `<div class="card"><h3>🧭 本月支出线索 <span class="sub">按备注归并</span></h3><div class="review-summary review-quality-summary"><div>记录覆盖<b>${quality.coveredDays}/${quality.reviewableDays}天</b><small>${quality.spendDays}天支出 · ${quality.confirmedNoSpendDays}天确认无支出${quality.futureDays?` · 未来${quality.futureDays}天不计入`:''}</small></div><div>支出记录<b>${quality.recordCount}笔</b><small>合计 ¥${fmt(quality.expenseCents)}</small></div><div>空备注<b>${quality.emptyNoteCount}笔</b><small>合计 ¥${fmt(quality.emptyNoteCents)}</small></div></div><p class="planning-note">仅在分析中归并明显别名，原始备注不会被改写。</p>${rows}</div>`;
 }
 
@@ -301,10 +302,10 @@ function renderOverview(recs){
   else if(breakdown.baselineCents>0)insight=`本期基础生活支出为 ¥${fmt(breakdown.baselineCents)}，暂未记录可选消费。`;
   if(budget&&budget.configured&&budget.percent!==null&&budget.percent>=100){warn=true;insight=`日常预算已经超出 ¥${fmt(Math.abs(budget.remainingCents))}，应优先检查可选消费和偏高的弹性必需。`;}
   h+=`<div class="card"><h3>💡 本期观察</h3><div class="review-observation ${warn?'warn':''}">${warn?'⚠️':'✓'} ${insight}</div></div>`;
-  let analysis='';const trendMonths=new Set(state.records.filter(record=>record.date.startsWith(String(state.year))).map(record=>record.date.slice(0,7)));
-  if(trendMonths.size>=2)analysis+=`<h3>📈 ${state.year}年 支出趋势</h3>${trendSVG()}`;
+  let analysis='';const trend=annualSpendingTrend(state.records,state.year,todayStr());
+  if(trend.dataMonthCount>=2)analysis+=`<h3>📈 ${state.year}年 总支出趋势 <span class="sub">含专项与突发</span></h3>${trendSVG(trend)}`;
   const beneficiaries=beneficiaryBreakdown(exp,prefs.beneficiaries);
-  if(beneficiaries.items.length>=2){analysis+=`<h3 style="margin-top:${analysis?'18px':'0'}">👨‍👩‍👧 家庭支出去向 <span class="sub">按获益方</span></h3><p class="planning-note" style="margin:0 0 10px">表示支出用于谁，不代表由谁付款。</p>`;const colors=['#6366f1','#0ea5e9','#f59e0b','#ec4899','#22c55e','#8b5cf6','#ef4444','#64748b'],max=beneficiaries.items[0].amountCents;beneficiaries.items.forEach((item,index)=>{analysis+=`<div class="bar-item"><div class="row"><span class="l">${esc(item.name)}<span class="cat"> · ${item.percent.toFixed(1)}%</span></span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track"><div class="fill" style="width:${item.amountCents/max*100}%;background:${colors[index%colors.length]}"></div></div></div>`;});}
+  if(beneficiaries.items.length>=2){analysis+=`<h3 style="margin-top:${analysis?'18px':'0'}">👨‍👩‍👧 家庭支出去向 <span class="sub">按获益方</span></h3><p class="planning-note" style="margin:0 0 10px">表示支出用于谁，不代表由谁付款。</p>`;beneficiaries.items.forEach(item=>{analysis+=`<div class="bar-item"><div class="row"><span class="l">${esc(item.name)}<span class="cat"> · ${item.percent.toFixed(1)}％</span></span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${Math.min(100,item.percent)}%;background:${beneficiaryColor(item.id)}"></div></div></div>`;});}
   if(analysis)h+=`<details class="card analysis-card"><summary>📊 查看更多分析</summary>${analysis}</details>`;
   return h;
 }
@@ -484,7 +485,7 @@ function openProject(id){
   const project=decisions.projects.find(item=>item.id===id);if(!project)return;const type=PROJECT_TYPES[project.type],metrics=calculateProject(project),breakdown=spendingTypeBreakdown(metrics.items),types=breakdown.items.filter(item=>item.amountCents>0).sort((a,b)=>b.amountCents-a.amountCents),items=[...metrics.items].sort((a,b)=>b.date.localeCompare(a.date)||b.updatedAt.localeCompare(a.updatedAt)),level=budgetLevel(metrics.percent);
   const stats=project.type==='travel'?`<div>天数<b>${metrics.days} 天</b></div><div>人均<b>¥${fmt(metrics.perPersonCents)}</b></div><div>人均每天<b>¥${fmt(metrics.perPersonDayCents)}</b></div>`:`<div>周期<b>${metrics.days} 天</b></div><div>记录<b>${metrics.items.length} 笔</b></div><div>${project.budgetCents?'剩余':'预算'}<b>${project.budgetCents?`¥${fmt(Math.max(0,metrics.remainingCents))}`:'未设置'}</b></div>`,budget=project.budgetCents?`<div class="budget-progress"><div class="fill ${level}" style="width:${Math.min(100,metrics.percent)}%"></div></div><div class="budget-caption"><span>预算 ¥${fmt(project.budgetCents)}</span><span>${metrics.percent.toFixed(1)}%</span></div>`:`<div class="budget-caption"><span>未设置专项预算</span><span>只统计实际支出</span></div>`;
   let h=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="专项详情"><div class="sheet-head"><div class="r1"><div><h3>${type.emoji} ${esc(project.name)}</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${project.startDate} 至 ${project.endDate} · ${PROJECT_STATUSES[project.status]}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="td-box"><div class="l">专项总花费</div><div class="n">¥${fmt(metrics.actualCents)}</div></div>${budget}<div class="project-stats">${stats}</div>${projectHistoryComparisonMarkup(project)}`;
-  if(types.length){h+=`<div class="field"><label>支出属性构成</label>`;types.forEach(item=>{h+=`<div class="bar-item"><div class="row"><span class="l">${esc(item.name)}</span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track"><div class="fill" style="width:${item.amountCents/metrics.actualCents*100}%;background:${item.color}"></div></div></div>`;});h+=`</div>`;}
+  if(types.length){h+=`<div class="field"><label>支出属性构成</label>`;types.forEach(item=>{h+=`<div class="bar-item"><div class="row"><span class="l">${esc(item.name)}</span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${item.amountCents/metrics.actualCents*100}%;background:${item.color}"></div></div></div>`;});h+=`</div>`;}
   h+=`<div class="field"><label>支出明细（${items.length}）</label>`;if(!items.length)h+=`<div class="empty" style="padding:14px 0">还没有关联支出</div>`;items.forEach(item=>{const spendingType=getSpendingType(item.spendingType),beneficiary=BENEFICIARIES[item.beneficiaryId]||'未标注';h+=`<button class="drow" data-action="open-record-actions" data-value="${item.id}"><span><span style="display:block;color:#475569;font-weight:600">${item.note?esc(item.note):spendingType.name}<span class="tagmini">${esc(spendingType.name)}</span></span><span style="font-size:12px;color:#64748b">${item.date} · ${esc(beneficiary)}</span></span><span class="amt" style="color:#475569">¥${fmt(item.amountCents)}</span></button>`;});h+=`</div></div></div></div>`;document.getElementById('modals').innerHTML=h;document.body.style.overflow='hidden';
 }
 function openProjectActions(id){

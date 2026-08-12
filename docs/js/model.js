@@ -17,10 +17,16 @@ const DEFAULT_BENEFICIARIES=[
   {id:'husband',name:'丈夫',kind:'member',active:true},
   {id:'son',name:'儿子',kind:'member',active:true},
 ];
+const DEFAULT_BENEFICIARY_COLORS={family:'#6366f1',wife:'#ec4899',husband:'#0ea5e9',son:'#f59e0b'};
 function defaultBeneficiaries(){return DEFAULT_BENEFICIARIES.map(item=>({...item}));}
 let BENEFICIARIES={};
 let BENEFICIARY_IDS=[];
 function refreshDerivedSettings(settings){BENEFICIARIES=Object.fromEntries(settings.beneficiaries.map(item=>[item.id,item.name]));BENEFICIARY_IDS=settings.beneficiaries.map(item=>item.id);}
+function beneficiaryColor(id){
+  const key=String(id||'unknown');if(DEFAULT_BENEFICIARY_COLORS[key])return DEFAULT_BENEFICIARY_COLORS[key];
+  let hash=2166136261;for(let index=0;index<key.length;index++){hash^=key.charCodeAt(index);hash=Math.imul(hash,16777619);}
+  return `hsl(${(hash>>>0)%360} 62% 46%)`;
+}
 const GOAL_TYPES={emergency:{name:'应急储备',emoji:'🛟'},travel:{name:'旅行计划',emoji:'✈️'},education:{name:'教育成长',emoji:'🎓'},debt:{name:'偿还债务',emoji:'🧾'},other:{name:'其他目标',emoji:'🎯'}};
 const GOAL_STATUSES={active:'进行中',paused:'已暂停',completed:'已完成'};
 const PROJECT_TYPES={travel:{name:'旅行',emoji:'✈️'},renovation:{name:'装修',emoji:'🛠️'},festival:{name:'节日',emoji:'🧧'},medical:{name:'医疗',emoji:'🏥'},education:{name:'教育',emoji:'🎓'},moving:{name:'搬家',emoji:'📦'},other:{name:'其他',emoji:'🧳'}};
@@ -77,6 +83,18 @@ function monthProgress(value,baseDate){
 }
 function isOrdinarySpending(record){return !record.projectId&&record.spendingType!=='exceptional';}
 function median(values){if(!values.length)return 0;const sorted=[...values].sort((a,b)=>a-b),middle=Math.floor(sorted.length/2);return sorted.length%2?sorted[middle]:Math.round((sorted[middle-1]+sorted[middle])/2);}
+function annualSpendingTrend(records,year,baseDate){
+  const targetYear=Number(year),dateMatch=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(baseDate||''));
+  if(!Number.isInteger(targetYear)||!dateMatch)return {year:targetYear,months:[],dataMonthCount:0,completeMonthCount:0,highestComplete:null,latestComplete:null,medianRecentCompleteCents:null};
+  const currentYear=Number(dateMatch[1]),currentMonth=Number(dateMatch[2]),currentDay=Number(dateMatch[3]),visibleMonthCount=targetYear<currentYear?12:targetYear===currentYear?currentMonth:0,totals=Array(visibleMonthCount).fill(null);
+  records.forEach(record=>{
+    const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(record.date||'')),amountCents=Number(record.amountCents);if(!match||Number(match[1])!==targetYear||!Number.isSafeInteger(amountCents)||amountCents<=0)return;
+    const month=Number(match[2]);if(month<1||month>visibleMonthCount||targetYear===currentYear&&record.date>baseDate)return;
+    totals[month-1]=(totals[month-1]||0)+amountCents;
+  });
+  const months=totals.map((amountCents,index)=>({month:index+1,key:`${targetYear}-${String(index+1).padStart(2,'0')}`,amountCents,partial:targetYear===currentYear&&index+1===currentMonth,asOfDay:targetYear===currentYear&&index+1===currentMonth?currentDay:null})),completeMonths=months.filter(item=>item.amountCents!==null&&!item.partial),highestComplete=completeMonths.reduce((best,item)=>!best||item.amountCents>best.amountCents?item:best,null),latestComplete=completeMonths.length?completeMonths[completeMonths.length-1]:null,recentComplete=completeMonths.slice(-3);
+  return {year:targetYear,months,dataMonthCount:months.filter(item=>item.amountCents!==null).length,completeMonthCount:completeMonths.length,highestComplete,latestComplete,medianRecentCompleteCents:recentComplete.length===3?median(recentComplete.map(item=>item.amountCents)):null};
+}
 function spendingForecast(records,projects=[],baseDate){
   const[y,m]=baseDate.slice(0,7).split('-').map(Number),keys=[];
   for(let index=1;index<=3;index++){const date=new Date(y,m-1-index,1);keys.push(`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`);}
