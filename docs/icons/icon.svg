@@ -1,13 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="cover" x2=".7" y2="1">
-      <stop stop-color="#7197ff"/>
-      <stop offset="1" stop-color="#2852e3"/>
+    <linearGradient id="cover" x2=".42" y2="1">
+      <stop stop-color="#ffac94"/><stop offset=".5" stop-color="#f07186"/><stop offset="1" stop-color="#cf3e6e"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="120" fill="url(#cover)"/>
-  <g transform="translate(49 40) scale(18)" stroke="white" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M6 3h12a2 2 0 0 1 2 2v16H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm-3 15a3 3 0 0 1 3-3h14"/>
-    <path d="m9 7 3 3 3-3m-3 3v2m-2-1h4"/>
+  <rect width="512" height="512" rx="122" fill="url(#cover)"/>
+  <g transform="rotate(-7 256 256)">
+    <path d="M115 344V148Q115 93 170 93H351Q388 93 388 130V396H168Q115 396 115 344" fill="#b83960" opacity=".54" transform="translate(7 17)"/>
+    <path d="M115 344V148Q115 93 170 93H351Q388 93 388 130V396H168Q115 396 115 344" fill="#fff9ef"/>
+    <path d="M388 314H174Q140 314 140 344T174 374H388" fill="#f3a5a2"/>
+    <path d="M388 333H174Q161 333 161 345T174 357H388" fill="#ffe2c9"/>
+    <path d="M270 338H324V427L297 408L270 427Z" fill="#c93763"/>
+    <path d="M254 275C215 247 160 209 194 168Q221 137 254 174Q288 137 314 168C348 209 292 247 254 275" fill="url(#cover)"/>
   </g>
 </svg>

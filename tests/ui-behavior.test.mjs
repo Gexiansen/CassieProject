@@ -8,9 +8,11 @@ const scripts=await Promise.all(['model','storage','app'].map(async name=>
 
 // Keep each case in a fresh page with in-memory storage. Only the fields used by
 // the handlers are simulated; assertions inspect their markup and saved records.
-function page(){
-  const elements=new Map(),storage=new Map();
+function page(serviceWorker){
+  const elements=new Map(),storage=new Map(),events={};
+  let reloads=0;
   function field(id){
+    if(id==='checkUpdate'&&!field('modals').innerHTML?.includes('id="checkUpdate"'))return null;
     if(!elements.has(id))elements.set(id,{
       value:'',dataset:{},style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},
       setAttribute(){},addEventListener(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];},
@@ -18,10 +20,16 @@ function page(){
     return elements.get(id);
   }
   const app=vm.createContext({
-    document:{body:field('body'),getElementById:field,addEventListener(){},
-      querySelector:selector=>selector==='#modals .x'?field('close'):null,querySelectorAll:()=>[]},
+    document:{body:field('body'),getElementById:field,visibilityState:'visible',
+      addEventListener(type,fn){events[type]=fn;},querySelectorAll:()=>[],
+      querySelector(selector){
+        if(selector==='meta[name="app-version"]')return {content:'20260101-1'};
+        if(selector==='#modals [role="dialog"]'&&field('modals').innerHTML?.includes('role="dialog"'))return field('modals');
+        return selector==='#modals .x'?field('close'):null;
+      }},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    window:{addEventListener(){},scrollTo(){}},navigator:{},MutationObserver:class{observe(){}},
+    window:{addEventListener(){},scrollTo(){},scrollY:0},navigator:serviceWorker?{serviceWorker,onLine:true}:{},
+    URLSearchParams,location:{protocol:'https:',reload(){reloads++;}},MutationObserver:class{observe(){}},
     setTimeout(){},clearTimeout(){},
   });
   for(const script of scripts)script.runInContext(app);
@@ -33,7 +41,7 @@ function page(){
   field('fDate').value='2025-11-03';
   field('fAmt').value='100';
   field('fNote').value='房租';
-  return {app,field,state,form,saved:()=>JSON.parse(storage.get('cassie_records_v5')).records[0]};
+  return {app,field,state,form,events,reloads:()=>reloads,saved:()=>JSON.parse(storage.get('cassie_records_v5')).records[0]};
 }
 
 test('筛选后可独立折叠月和年，清空后恢复筛选前的展开状态',()=>{
@@ -115,4 +123,78 @@ test('跨年周历展示相邻月份金额，空月份不把缺失记录当成�
   assert.doesNotMatch(html,/data-action="month-details"/);
   app.goToday();
   assert.equal(state.calendarAnchor,app.todayStr());
+});
+
+function updatePage(){
+  const worker={},requests=[];
+  const serviceWorker={addEventListener(type,fn){worker[type]=fn;}};
+  const view=page(serviceWorker);
+  const controller={postMessage:message=>requests.push(message)};
+  serviceWorker.controller=controller;
+  worker.controllerchange();
+  assert.deepEqual(requests,['ledger-version']);
+  const report=(version='20260101-2',source=controller)=>worker.message({source,data:{type:'ledger-version',version}});
+  const click=id=>view.events.click({target:{closest:()=>view.field(id)}});
+  return {...view,report,click};
+}
+
+test('首次接管和同版本消息不刷新，只有当前控制器报告新版才刷新一次',()=>{
+  const {report,reloads}=updatePage();
+  assert.equal(reloads(),0);
+  report('20260101-1');
+  report('20260101-2',{});
+  assert.equal(reloads(),0);
+  report();
+  report();
+  assert.equal(reloads(),1);
+});
+
+for(const activity of ['填表','可撤销','同月翻周']){
+  test(activity+'时保留现场并提供手动更新',()=>{
+    const {app,field,report,reloads,click}=updatePage();
+    if(activity==='填表'){
+      app.openRecordForm('sample');
+      field('fNote').value='未保存的备注';
+    }else if(activity==='可撤销')app.delRec('sample');
+    else app.shiftCalendar(Number(app.todayStr().slice(-2))>7?-1:1);
+    report();
+    assert.equal(reloads(),0);
+    if(activity==='填表'){
+      assert.equal(field('fNote').value,'未保存的备注');
+      app.closeModals();
+    }
+    assert.equal(field('updateNotice').hidden,false);
+    if(activity==='可撤销'){
+      app.confirm=()=>false;
+      click('updateNotice');
+      assert.equal(reloads(),0);
+      app.confirm=()=>true;
+    }
+    click('updateNotice');
+    assert.equal(reloads(),1);
+  });
+}
+
+test('后台收到新版本，恢复前台后在空闲首页应用',()=>{
+  const {app,events,report,reloads}=updatePage();
+  app.document.visibilityState='hidden';
+  report();
+  assert.equal(reloads(),0);
+  app.document.visibilityState='visible';
+  events.visibilitychange();
+  assert.equal(reloads(),1);
+});
+
+test('手动检查更新区分离线与检查失败，并允许重试',async()=>{
+  const {app,field,click}=updatePage();
+  app.openDataManagement();
+  app.navigator.onLine=false;
+  click('checkUpdate');
+  assert.match(field('updateStatus').textContent,/离线/);
+  app.navigator.onLine=true;
+  app.navigator.serviceWorker.register=async()=>({async update(){throw new Error('network error');}});
+  click('checkUpdate');
+  await new Promise(setImmediate);
+  assert.match(field('updateStatus').textContent,/重试/);
+  assert.equal(field('checkUpdate').disabled,false);
 });

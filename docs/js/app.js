@@ -136,9 +136,9 @@ function trendSummaryMarkup(trend){
 }
 function trendSVG(trend){
   const values=trend.months.filter(item=>item.amountCents!==null).map(item=>item.amountCents),max=Math.max(1,...values),W=340,H=196,pL=42,pR=6,pT=12,pB=28,cw=W-pL-pR,ch=H-pT-pB,base=pT+ch,slot=cw/trend.months.length,barWidth=Math.min(20,Math.max(10,slot*.56)),Y=value=>base-value/max*ch;
-  const grid=[max,Math.round(max/2),0].map(value=>{const y=Y(value);return `<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/><text x="${pL-5}" y="${y}" font-size="9" fill="#64748b" text-anchor="end" dominant-baseline="middle">${value?`¥${calendarAmountLabel(value)}`:'0'}</text>`;}).join('');
-  const bars=trend.months.map((item,index)=>{const x=pL+slot*index+(slot-barWidth)/2,center=x+barWidth/2,label=`${item.month}月${item.amountCents===null?'无数据':`${item.partial?`截至${item.asOfDay}日`:''}支出 ${fmt(item.amountCents)} 元`}`;if(item.amountCents===null)return `<g><title>${esc(label)}</title><text x="${center}" y="${base-6}" font-size="11" fill="#94a3b8" text-anchor="middle">—</text></g>`;const height=Math.max(3,base-Y(item.amountCents)),y=base-height,style=item.partial?'fill="#e0e7ff" stroke="#6366f1" stroke-width="1.5"':'fill="#818cf8"';return `<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" rx="4" ${style}><title>${esc(label)}</title></rect>`;}).join('');
-  const labels=trend.months.map((item,index)=>`<text x="${pL+slot*index+slot/2}" y="${H-8}" font-size="9" fill="#64748b" text-anchor="middle">${item.month}月</text>`).join(''),description=`统计总支出，包含专项和专项突发。${trend.months.map(item=>`${item.month}月${item.amountCents===null?'无数据':`${item.partial?`截至${item.asOfDay}日`:''}${fmt(item.amountCents)}元`}`).join('；')}。`;
+  const grid=[max,Math.round(max/2),0].map(value=>{const y=Y(value);return `<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" stroke="#efdee1" stroke-width="1"/><text x="${pL-5}" y="${y}" font-size="9" fill="#82636f" text-anchor="end" dominant-baseline="middle">${value?`¥${calendarAmountLabel(value)}`:'0'}</text>`;}).join('');
+  const bars=trend.months.map((item,index)=>{const x=pL+slot*index+(slot-barWidth)/2,center=x+barWidth/2,label=`${item.month}月${item.amountCents===null?'无数据':`${item.partial?`截至${item.asOfDay}日`:''}支出 ${fmt(item.amountCents)} 元`}`;if(item.amountCents===null)return `<g><title>${esc(label)}</title><text x="${center}" y="${base-6}" font-size="11" fill="#b3939d" text-anchor="middle">—</text></g>`;const height=Math.max(3,base-Y(item.amountCents)),y=base-height,style=item.partial?'fill="#ffdbe2" stroke="#d64a75" stroke-width="1.5"':'fill="#e77991"';return `<rect x="${x}" y="${y}" width="${barWidth}" height="${height}" rx="4" ${style}><title>${esc(label)}</title></rect>`;}).join('');
+  const labels=trend.months.map((item,index)=>`<text x="${pL+slot*index+slot/2}" y="${H-8}" font-size="9" fill="#82636f" text-anchor="middle">${item.month}月</text>`).join(''),description=`统计总支出，包含专项和专项突发。${trend.months.map(item=>`${item.month}月${item.amountCents===null?'无数据':`${item.partial?`截至${item.asOfDay}日`:''}${fmt(item.amountCents)}元`}`).join('；')}。`;
   return `<svg class="trend-chart" role="img" aria-labelledby="annualTrendTitle annualTrendDesc" viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" focusable="false"><title id="annualTrendTitle">${trend.year}年总支出趋势</title><desc id="annualTrendDesc">${esc(description)}</desc>${grid}${bars}${labels}</svg>${trendSummaryMarkup(trend)}`;
 }
 /* ============ 渲染主界面 ============ */
@@ -171,7 +171,7 @@ function icon(name){
 function renderHeader(backup){
   const nav=(id,title)=>`<button class="${state.tab===id?'on':''}" data-action="set-tab" data-value="${id}"${state.tab===id?' aria-current="page"':''}>${icon(id)}${title}</button>`;
   return `<header class="top"><div class="top-inner">
-    <div class="logo"><img src="./icons/icon.svg" width="36" height="36" alt=""><h1>我的小账本</h1></div>
+    <div class="logo"><img src="./icons/icon.svg?v=20261212-2" width="36" height="36" alt=""><h1>我的小账本</h1></div>
     <nav class="tabs" aria-label="主要导航">${nav('home','首页')}${nav('details','明细')}${nav('planning','计划')}</nav>
     <button class="data-button${backup.warn||storageLocked?' notify':''}" data-action="open-data-management" aria-label="数据与备份">${icon('data')}数据</button>
     <button class="record-fab" data-action="open-add" aria-label="记一笔">${icon('add')}记一笔</button>
@@ -187,7 +187,8 @@ function render(){
   const warning=storageLocked?`<button class="backup-notice locked" data-action="open-data-management"><span>${upgradeRequired?'检测到旧版账本，请先升级。':'本地数据异常，记账已暂停。'}</span>处理 ${icon('right')}</button>`:'';
   const content=state.tab==='home'?renderHome(backup,current):state.tab==='details'?renderDetails():renderPlanning(period);
   const active=document.activeElement,action=active?.dataset?.action;
-  document.getElementById('app').innerHTML=`${renderHeader(backup)}<main class="page ${state.tab}">${persistentNoticeMarkup()}${warning}${content}</main>`;
+  document.getElementById('app').innerHTML=`${renderHeader(backup)}<main class="page ${state.tab}"><button id="updateNotice" class="update-notice" hidden>新版已就绪 · 立即更新</button>${persistentNoticeMarkup()}${warning}${content}</main>`;
+  syncUpdateUI();
   if(action&&!active.isConnected&&!active.closest('.overlay')){
     const same=[...document.querySelectorAll('#app [data-action]')].find(el=>el.dataset.action===action&&el.dataset.value===active.dataset.value);
     same?.focus({preventScroll:true});
@@ -204,7 +205,7 @@ function renderHome(backup,current){
       <b>${state.year} 年 ${state.month+1} 月</b><button data-action="home-month" data-value="1" aria-label="下一个月">${icon('right')}</button>
       ${current?'':'<button class="back-today" data-action="go-today">回本月</button>'}</div>
     <div class="total-label">${current?'本月':'当月'}支出</div>
-    <div class="total${whole.length>10?' long':whole.length>6?' medium':''}"><span>¥</span>${whole}<small>.${cents}</small></div>
+    <div class="total${whole.length>9?' long':whole.length>6?' medium':whole.length===6?' wide':''}"><span>¥</span>${whole}<small>.${cents}</small></div>
     <div class="duo"><div>${current?'本月':'当月'}可支配<b>${available==null?'未设置':`¥${fmt(available)}`}</b></div>
     <div>较${previous.label}<b>${change===null?'暂无对比':`${change>0?'↑ ':change<0?'↓ ':''}${Math.abs(change).toFixed(1)}%`}</b></div></div>
   </section>`;
@@ -242,7 +243,7 @@ function recordRow(record){
 function latestFirst(a,b){return b.date.localeCompare(a.date)||b.updatedAt.localeCompare(a.updatedAt);}
 function renderRecent(records,current){
   const rows=records.slice().sort(latestFirst).slice(0,5);
-  const empty=`<div class="empty-start"><img src="./icons/journal.svg" alt="" width="134" height="92"><b>${current?'从第一笔支出开始':'当月还没有支出记录'}</b>
+  const empty=`<div class="empty-start"><img src="./icons/journal.svg?v=20261212-2" alt="" width="134" height="92"><b>${current?'从第一笔支出开始':'当月还没有支出记录'}</b>
     ${current?'<p>点击「记一笔」，记下今天的花费</p>':'<button class="text-btn" data-action="go-today">回到本月</button>'}</div>`;
   return `<section class="card recent"><div class="section-head"><h3>${icon('history')}最近支出</h3>
     ${rows.length?`<button class="text-btn" data-action="month-details">查看全部 ${icon('right')}</button>`:''}</div>${rows.length?rows.map(recordRow).join(''):empty}</section>`;
@@ -297,7 +298,7 @@ function renderGoalsPlanning(){
 
 function renderReviewQuality(metrics){
   const quality=metrics.quality,drivers=quality.topDrivers;
-  const rows=drivers.length?drivers.map(item=>`<div class="bar-item"><div class="row"><span class="l">${esc(item.label)}<span class="cat"> · ${item.count}笔 · ${item.percent.toFixed(1)}％</span></span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${Math.min(100,item.percent)}%;background:#818cf8"></div></div></div>`).join(''):'<div class="empty" style="padding:10px 0">还没有可分析的支出</div>';
+  const rows=drivers.length?drivers.map(item=>`<div class="bar-item"><div class="row"><span class="l">${esc(item.label)}<span class="cat"> · ${item.count}笔 · ${item.percent.toFixed(1)}％</span></span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${Math.min(100,item.percent)}%;background:#e77991"></div></div></div>`).join(''):'<div class="empty" style="padding:10px 0">还没有可分析的支出</div>';
   return `<div class="card"><h3>${icon('search')}本月支出线索 <span class="sub">按备注归并</span></h3><div class="review-summary review-quality-summary"><div>记录覆盖<b>${quality.coveredDays}/${quality.reviewableDays}天</b><small>${quality.spendDays}天支出 · ${quality.confirmedNoSpendDays}天确认无支出${quality.futureDays?` · 未来${quality.futureDays}天不计入`:''}</small></div><div>支出记录<b>${quality.recordCount}笔</b><small>合计 ¥${fmt(quality.expenseCents)}</small></div><div>空备注<b>${quality.emptyNoteCount}笔</b><small>合计 ¥${fmt(quality.emptyNoteCents)}</small></div></div><p class="planning-note">仅在分析中归并明显别名，原始备注不会被改写。</p>${rows}</div>`;
 }
 
@@ -425,7 +426,7 @@ function renderFilterPanel(){
 }
 
 function renderList(){
-  if(!state.records.length)return `<section class="card"><h3>${icon('details')}支出明细</h3><div class="empty-start"><img src="./icons/journal.svg" alt="" width="134" height="92"><b>还没有支出记录</b><p>点击「记一笔」记录第一笔支出</p></div></section>`;
+  if(!state.records.length)return `<section class="card"><h3>${icon('details')}支出明细</h3><div class="empty-start"><img src="./icons/journal.svg?v=20261212-2" alt="" width="134" height="92"><b>还没有支出记录</b><p>点击「记一笔」记录第一笔支出</p></div></section>`;
   const active=hasActiveFilters(),records=filterRecords(state.records,state.filters);
   let h=renderFilterPanel();
   if(active){
@@ -559,7 +560,7 @@ function projectReferenceMarkup(type){
 function renderProjectReference(type){const container=document.getElementById('projectHistoryReference');if(container)container.innerHTML=projectFormId?'':projectReferenceMarkup(type);}
 function openProjectForm(id=null){
   const project=id?decisions.projects.find(item=>item.id===id):null;projectFormId=project?project.id:null;const options=Object.entries(PROJECT_TYPES).map(([key,item])=>`<option value="${key}"${project&&project.type===key?' selected':''}>${item.emoji} ${item.name}</option>`).join('');
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="${project?'编辑专项计划':'新建专项计划'}"><div class="sheet-head"><div class="r1"><h3>${project?'编辑专项':'新建专项'}</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="field"><label for="projectName">专项名称</label><input id="projectName" type="text" maxlength="20" placeholder="如：2026 北京旅行" value="${project?esc(project.name):''}"></div><div class="field"><label for="projectType">专项类型</label><select id="projectType">${options}</select></div><div id="projectHistoryReference" aria-live="polite">${project?'':projectReferenceMarkup('travel')}</div><div class="field" id="projectPeopleField" style="display:${!project||project.type==='travel'?'block':'none'}"><label for="projectPeople">旅行参与人数</label><input id="projectPeople" type="number" inputmode="numeric" min="1" max="20" step="1" placeholder="1 至 20 人" value="${project&&project.type==='travel'&&project.people?project.people:''}"></div><div class="field"><label for="projectBudget">专项预算（元） <span style="color:#64748b;font-weight:500">（选填）</span></label><input id="projectBudget" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="暂不设置" value="${project&&project.budgetCents?(project.budgetCents/100).toFixed(2):''}"></div><div class="two"><div class="field"><label for="projectStart">开始日期</label><input id="projectStart" type="date" value="${project?project.startDate:todayStr()}"></div><div class="field"><label for="projectEnd">结束日期</label><input id="projectEnd" type="date" value="${project?project.endDate:todayStr()}"></div></div><p class="planning-note" style="margin:0">旅行专项需要参与人数计算人均费用；未设置预算时仍可归集实际支出。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="save-project">保存专项计划</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});guardModalInputs(['projectName','projectType','projectPeople','projectBudget','projectStart','projectEnd']);
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="${project?'编辑专项计划':'新建专项计划'}"><div class="sheet-head"><div class="r1"><h3>${project?'编辑专项':'新建专项'}</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="field"><label for="projectName">专项名称</label><input id="projectName" type="text" maxlength="20" placeholder="如：2026 北京旅行" value="${project?esc(project.name):''}"></div><div class="field"><label for="projectType">专项类型</label><select id="projectType">${options}</select></div><div id="projectHistoryReference" aria-live="polite">${project?'':projectReferenceMarkup('travel')}</div><div class="field" id="projectPeopleField" style="display:${!project||project.type==='travel'?'block':'none'}"><label for="projectPeople">旅行参与人数</label><input id="projectPeople" type="number" inputmode="numeric" min="1" max="20" step="1" placeholder="1 至 20 人" value="${project&&project.type==='travel'&&project.people?project.people:''}"></div><div class="field"><label for="projectBudget">专项预算（元） <span style="color:#82636f;font-weight:500">（选填）</span></label><input id="projectBudget" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="暂不设置" value="${project&&project.budgetCents?(project.budgetCents/100).toFixed(2):''}"></div><div class="two"><div class="field"><label for="projectStart">开始日期</label><input id="projectStart" type="date" value="${project?project.startDate:todayStr()}"></div><div class="field"><label for="projectEnd">结束日期</label><input id="projectEnd" type="date" value="${project?project.endDate:todayStr()}"></div></div><p class="planning-note" style="margin:0">旅行专项需要参与人数计算人均费用；未设置预算时仍可归集实际支出。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="save-project">保存专项计划</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});guardModalInputs(['projectName','projectType','projectPeople','projectBudget','projectStart','projectEnd']);
 }
 function saveProject(){
   const name=document.getElementById('projectName').value.trim().slice(0,20),type=document.getElementById('projectType').value,budgetInput=readBudgetInput(document.getElementById('projectBudget')),budgetCents=budgetInput===null?0:budgetInput,startDate=document.getElementById('projectStart').value,endDate=document.getElementById('projectEnd').value,peopleRaw=document.getElementById('projectPeople').value.trim(),people=type==='travel'&&peopleRaw?Number(peopleRaw):null;
@@ -587,13 +588,13 @@ function projectHistoryComparisonMarkup(project){
 function openProject(id){
   const project=decisions.projects.find(item=>item.id===id);if(!project)return;const metrics=calculateProject(project),breakdown=spendingTypeBreakdown(metrics.items),types=breakdown.items.filter(item=>item.amountCents>0).sort((a,b)=>b.amountCents-a.amountCents),items=[...metrics.items].sort(latestFirst),level=budgetLevel(metrics.percent);
   const stats=project.type==='travel'?`<div>天数<b>${metrics.days} 天</b></div><div>人均<b>¥${fmt(metrics.perPersonCents)}</b></div><div>人均每天<b>¥${fmt(metrics.perPersonDayCents)}</b></div>`:`<div>周期<b>${metrics.days} 天</b></div><div>记录<b>${metrics.items.length} 笔</b></div><div>${project.budgetCents?'剩余':'预算'}<b>${project.budgetCents?`¥${fmt(Math.max(0,metrics.remainingCents))}`:'未设置'}</b></div>`,budget=project.budgetCents?`<div class="budget-progress"><div class="fill ${level}" style="width:${Math.min(100,metrics.percent)}%"></div></div><div class="budget-caption"><span>预算 ¥${fmt(project.budgetCents)}</span><span>${metrics.percent.toFixed(1)}%</span></div>`:`<div class="budget-caption"><span>未设置专项预算</span><span>只统计实际支出</span></div>`;
-  let h=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="专项详情"><div class="sheet-head"><div class="r1"><div><h3>${esc(project.name)}</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${project.startDate} 至 ${project.endDate} · ${PROJECT_STATUSES[project.status]}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="td-box"><div class="l">专项总花费</div><div class="n">¥${fmt(metrics.actualCents)}</div></div>${budget}<div class="project-stats">${stats}</div>${projectHistoryComparisonMarkup(project)}`;
+  let h=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="专项详情"><div class="sheet-head"><div class="r1"><div><h3>${esc(project.name)}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${project.startDate} 至 ${project.endDate} · ${PROJECT_STATUSES[project.status]}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="td-box"><div class="l">专项总花费</div><div class="n">¥${fmt(metrics.actualCents)}</div></div>${budget}<div class="project-stats">${stats}</div>${projectHistoryComparisonMarkup(project)}`;
   if(types.length){h+=`<div class="field"><label>支出属性构成</label>`;types.forEach(item=>{h+=`<div class="bar-item"><div class="row"><span class="l">${esc(item.name)}</span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${item.amountCents/metrics.actualCents*100}%;background:var(--${item.id})"></div></div></div>`;});h+=`</div>`;}
   h+=`<div class="field"><label>支出明细（${items.length}）</label>`;if(!items.length)h+=`<div class="empty" style="padding:14px 0">还没有关联支出</div>`;h+=items.map(recordRow).join('');h+=`</div></div></div></div>`;document.getElementById('modals').innerHTML=h;document.body.style.overflow='hidden';
 }
 function openProjectActions(id){
   const project=decisions.projects.find(item=>item.id===id);if(!project)return;const current=project.id===decisions.currentProjectId;
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="管理专项"><div class="sheet-head"><div class="r1"><div><h3>${PROJECT_TYPES[project.type].emoji} ${esc(project.name)}</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${PROJECT_STATUSES[project.status]}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="record-action-list"><button data-action="edit-project" data-value="${project.id}">编辑计划</button>${project.status==='active'?`<button data-action="set-current-project" data-value="${current?'':project.id}">${current?'取消当前专项':'设为当前专项'}</button><button data-action="set-project-status" data-value="${project.id}/completed">完成专项</button>`:`<button data-action="set-project-status" data-value="${project.id}/active">重新启用专项</button>`}</div></div></div></div>`;document.body.style.overflow='hidden';
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="管理专项"><div class="sheet-head"><div class="r1"><div><h3>${PROJECT_TYPES[project.type].emoji} ${esc(project.name)}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${PROJECT_STATUSES[project.status]}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="record-action-list"><button data-action="edit-project" data-value="${project.id}">编辑计划</button>${project.status==='active'?`<button data-action="set-current-project" data-value="${current?'':project.id}">${current?'取消当前专项':'设为当前专项'}</button><button data-action="set-project-status" data-value="${project.id}/completed">完成专项</button>`:`<button data-action="set-project-status" data-value="${project.id}/active">重新启用专项</button>`}</div></div></div></div>`;document.body.style.overflow='hidden';
 }
 let goalFormId=null;
 function openGoalForm(id=null){
@@ -614,14 +615,14 @@ function saveGoal(){
 }
 function openGoalActions(id){
   const goal=decisions.goals.find(item=>item.id===id);if(!goal)return;const metrics=calculateGoal(goal),statusAction=goal.status==='completed'?`<button data-action="set-goal-status" data-value="${goal.id}/active">重新启用目标</button>`:goal.status==='paused'?`<button data-action="set-goal-status" data-value="${goal.id}/active">恢复目标</button>`:metrics.remainingCents===0?`<button data-action="set-goal-status" data-value="${goal.id}/completed">标记目标完成</button>`:`<button data-action="set-goal-status" data-value="${goal.id}/paused">暂停目标</button>`;
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="管理财务目标"><div class="sheet-head"><div class="r1"><div><h3>${GOAL_TYPES[goal.type].emoji} ${esc(goal.name)}</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${GOAL_STATUSES[goal.status]} · 已投入 ¥${fmt(metrics.savedCents)}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="record-action-list"><button data-action="edit-goal" data-value="${goal.id}">编辑目标</button>${goal.contributions.length?`<button data-action="open-contribution-history" data-value="${goal.id}">查看和纠正投入记录</button>`:''}${statusAction}</div></div></div></div>`;document.body.style.overflow='hidden';
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="管理财务目标"><div class="sheet-head"><div class="r1"><div><h3>${GOAL_TYPES[goal.type].emoji} ${esc(goal.name)}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${GOAL_STATUSES[goal.status]} · 已投入 ¥${fmt(metrics.savedCents)}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="record-action-list"><button data-action="edit-goal" data-value="${goal.id}">编辑目标</button>${goal.contributions.length?`<button data-action="open-contribution-history" data-value="${goal.id}">查看和纠正投入记录</button>`:''}${statusAction}</div></div></div></div>`;document.body.style.overflow='hidden';
 }
 let contributionForm={goalId:null,id:null};
 function splitContributionValue(value){const slash=value.lastIndexOf('/');return slash>0?[value.slice(0,slash),value.slice(slash+1)]:[value,''];}
 function openContribution(goalId,contributionId=null){
   const goal=decisions.goals.find(item=>item.id===goalId),contribution=goal&&contributionId?goal.contributions.find(item=>item.id===contributionId):null;if(!goal||contributionId&&!contribution||!contribution&&goal.status!=='active')return;
   contributionForm={goalId:goal.id,id:contribution?contribution.id:null};const metrics=calculateGoal(goal);
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="${contribution?'编辑目标投入':'记录目标投入'}"><div class="sheet-head"><div class="r1"><div><h3>💰 ${contribution?'编辑目标投入':'记录目标投入'}</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${esc(goal.name)} · 还差 ¥${fmt(metrics.remainingCents)}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="field"><label for="contributionAmount">本次已留出金额（元）</label><input id="contributionAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" value="${contribution?(contribution.amountCents/100).toFixed(2):''}"></div><div class="two"><div class="field"><label for="contributionDate">投入日期</label><input id="contributionDate" type="date" value="${contribution?contribution.date:todayStr()}"></div><div class="field"><label for="contributionNote">备注</label><input id="contributionNote" type="text" maxlength="20" placeholder="选填" value="${contribution?esc(contribution.note):''}"></div></div><p class="planning-note" style="margin:0">${contribution?'修改后会同步更新目标进度和对应月份复盘。':'这是一条独立的目标投入确认，不会新增支出记录。'}</p></div><div class="sheet-foot"><button class="save-btn e" data-action="save-contribution">${contribution?'保存修改':'确认已投入'}</button></div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="${contribution?'编辑目标投入':'记录目标投入'}"><div class="sheet-head"><div class="r1"><div><h3>💰 ${contribution?'编辑目标投入':'记录目标投入'}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${esc(goal.name)} · 还差 ¥${fmt(metrics.remainingCents)}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="field"><label for="contributionAmount">本次已留出金额（元）</label><input id="contributionAmount" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="0.00" value="${contribution?(contribution.amountCents/100).toFixed(2):''}"></div><div class="two"><div class="field"><label for="contributionDate">投入日期</label><input id="contributionDate" type="date" value="${contribution?contribution.date:todayStr()}"></div><div class="field"><label for="contributionNote">备注</label><input id="contributionNote" type="text" maxlength="20" placeholder="选填" value="${contribution?esc(contribution.note):''}"></div></div><p class="planning-note" style="margin:0">${contribution?'修改后会同步更新目标进度和对应月份复盘。':'这是一条独立的目标投入确认，不会新增支出记录。'}</p></div><div class="sheet-foot"><button class="save-btn e" data-action="save-contribution">${contribution?'保存修改':'确认已投入'}</button></div></div></div>`;
   document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});guardModalInputs(['contributionAmount','contributionDate','contributionNote']);
 }
 function saveContribution(){
@@ -638,12 +639,12 @@ function saveContribution(){
 function openContributionHistory(goalId){
   const goal=decisions.goals.find(item=>item.id===goalId);if(!goal)return;const metrics=calculateGoal(goal),items=[...goal.contributions].sort((a,b)=>b.date.localeCompare(a.date)||b.createdAt.localeCompare(a.createdAt));
   const rows=items.map(item=>`<div class="contribution-row"><div class="info"><div class="date">${item.date}</div><div class="note">${item.note?esc(item.note):'无备注'}</div></div><div class="amount">¥${fmt(item.amountCents)}</div><button data-action="edit-contribution" data-value="${goal.id}/${item.id}" aria-label="编辑 ${item.date} 的投入">✎</button><button data-action="confirm-delete-contribution" data-value="${goal.id}/${item.id}" aria-label="撤销 ${item.date} 的投入">🗑</button></div>`).join('');
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="目标投入明细"><div class="sheet-head"><div class="r1"><div><h3>📒 投入明细</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${esc(goal.name)} · ${items.length} 次</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="contribution-summary">累计已投入<b>¥${fmt(metrics.savedCents)}</b></div>${items.length?`<div class="contribution-list">${rows}</div>`:'<div class="empty" style="padding:14px 0">还没有投入记录</div>'}</div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="目标投入明细"><div class="sheet-head"><div class="r1"><div><h3>📒 投入明细</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${esc(goal.name)} · ${items.length} 次</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="contribution-summary">累计已投入<b>¥${fmt(metrics.savedCents)}</b></div>${items.length?`<div class="contribution-list">${rows}</div>`:'<div class="empty" style="padding:14px 0">还没有投入记录</div>'}</div></div></div>`;
   document.body.style.overflow='hidden';
 }
 function confirmDeleteContribution(value){
   const[goalId,id]=splitContributionValue(value),goal=decisions.goals.find(item=>item.id===goalId),item=goal&&goal.contributions.find(entry=>entry.id===id);if(!goal||!item)return;
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认撤销目标投入"><div class="sheet-head"><div class="r1"><h3>撤销这笔投入？</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><p style="font-size:14px;color:#64748b;line-height:1.7">${esc(goal.name)}<br>${item.date} · ¥${fmt(item.amountCents)}${item.note?` · ${esc(item.note)}`:''}</p><p class="planning-note" style="margin:12px 0 0">撤销后会同步减少目标进度和对应月份的投入汇总。</p></div><div class="sheet-foot"><button class="danger-btn" data-action="delete-contribution" data-value="${goal.id}/${item.id}">确认撤销投入</button></div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认撤销目标投入"><div class="sheet-head"><div class="r1"><h3>撤销这笔投入？</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><p style="font-size:14px;color:#82636f;line-height:1.7">${esc(goal.name)}<br>${item.date} · ¥${fmt(item.amountCents)}${item.note?` · ${esc(item.note)}`:''}</p><p class="planning-note" style="margin:12px 0 0">撤销后会同步减少目标进度和对应月份的投入汇总。</p></div><div class="sheet-foot"><button class="danger-btn" data-action="delete-contribution" data-value="${goal.id}/${item.id}">确认撤销投入</button></div></div></div>`;
 }
 function deleteContribution(value){
   const[goalId,id]=splitContributionValue(value),index=decisions.goals.findIndex(item=>item.id===goalId);if(index<0)return;const old=decisions.goals[index],next=old.contributions.filter(item=>item.id!==id);if(next.length===old.contributions.length)return;
@@ -664,7 +665,7 @@ function dismissAddedUndo(){
 function openRecordActions(id){
   const record=state.records.find(item=>item.id===id);if(!record)return;const spendingType=getSpendingType(record.spendingType),beneficiary=BENEFICIARIES[record.beneficiaryId]||'未标注';
   const content=`<div class="record-action-list"><button data-action="copy-record" data-value="${record.id}">复制为新记录</button><button data-action="edit-record" data-value="${record.id}">编辑这笔记录</button><button class="danger" data-action="delete-record" data-value="${record.id}">删除，可在 12 秒内撤销</button></div>`;
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="管理记录"><div class="sheet-head"><div class="r1"><div><h3>${record.note?esc(record.note):esc(spendingType.name)}</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${record.date} · ¥${fmt(record.amountCents)} · ${esc(spendingType.name)} · ${esc(beneficiary)}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body">${content}</div></div></div>`;document.body.style.overflow='hidden';
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="管理记录"><div class="sheet-head"><div class="r1"><div><h3>${record.note?esc(record.note):esc(spendingType.name)}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${record.date} · ¥${fmt(record.amountCents)} · ${esc(spendingType.name)} · ${esc(beneficiary)}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body">${content}</div></div></div>`;document.body.style.overflow='hidden';
 }
 function delRec(id){
   const index=state.records.findIndex(r=>r.id===id);if(index<0)return;
@@ -693,7 +694,7 @@ function openCalendarDay(date){
 function openDayDetails(date){
   const records=state.records.filter(record=>record.date===date).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),total=records.reduce((sum,record)=>sum+record.amountCents,0),label=dateFromString(date).toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
   const rows=records.map(recordRow).join('');
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="当日支出"><div class="sheet-head"><div class="r1"><div><h3>${icon('calendar')}${label}</h3><p style="font-size:12px;color:#64748b;margin-top:3px">${records.length} 笔支出</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="day-sheet-total">当日支出<b>¥${fmt(total)}</b></div>${rows}</div><div class="sheet-foot"><button class="save-btn e" data-action="add-for-date" data-value="${date}">＋ 再记一笔</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="当日支出"><div class="sheet-head"><div class="r1"><div><h3>${icon('calendar')}${label}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${records.length} 笔支出</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="day-sheet-total">当日支出<b>¥${fmt(total)}</b></div>${rows}</div><div class="sheet-foot"><button class="save-btn e" data-action="add-for-date" data-value="${date}">＋ 再记一笔</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});
 }
 function persistNoSpendState(date,confirmed){
   const oldDates=decisions.noSpendDates,exists=oldDates.includes(date);if(exists===confirmed)return true;
@@ -896,6 +897,7 @@ function closeModals(){
   const restore=()=>{const replacement=action?[...document.querySelectorAll(`[data-action="${action}"]`)].find(item=>(item.dataset.value||'')===(value||'')):null,target=replacement||previous;if(target&&document.contains(target))target.focus({preventScroll:true});};
   restore();setTimeout(restore,0);
   modalReturnFocus=null;
+  syncUpdateUI();
 }
 
 /* ============ 家庭成员管理 ============ */
@@ -905,7 +907,7 @@ function persistBeneficiaryChange(previous,message){if(!saveSettings()){prefs=pr
 function openBeneficiaryManager(){
   const active=prefs.beneficiaries.filter(item=>item.active),inactive=prefs.beneficiaries.filter(item=>!item.active),rows=active.map((item,index)=>`<div class="category-manage-sub"><span class="name">${esc(item.name)}<span class="meta">${item.id===prefs.defaultBeneficiaryId?'默认获益方':item.kind==='shared'?'家庭共同':'家庭成员'}</span></span><div class="category-manage-actions"><button data-action="move-beneficiary" data-value="${item.id}/-1"${index===0?' disabled':''} aria-label="上移 ${esc(item.name)}">↑</button><button data-action="move-beneficiary" data-value="${item.id}/1"${index===active.length-1?' disabled':''} aria-label="下移 ${esc(item.name)}">↓</button>${item.id===prefs.defaultBeneficiaryId?'':`<button data-action="set-default-beneficiary" data-value="${item.id}">设为默认</button>`}<button data-action="open-beneficiary-name" data-value="${item.id}">改名</button>${item.kind==='shared'?'':`<button data-action="toggle-beneficiary" data-value="${item.id}">停用</button>`}</div></div>`).join('');
   const inactiveRows=inactive.length?`<div class="inactive-list"><div class="planning-note" style="margin:0 0 4px">已停用成员</div>${inactive.map(item=>`<div class="inactive-row"><span>${esc(item.name)}</span><button data-action="toggle-beneficiary" data-value="${item.id}">恢复</button></div>`).join('')}</div>`:'';
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="家庭成员管理"><div class="sheet-head"><div class="r1"><div><h3>家庭成员</h3><p style="font-size:12px;color:#64748b;margin-top:3px">顺序会同步到快速记账；最多启用 8 个获益方</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><section class="category-manage-group"><div class="category-manage-subs">${rows}</div><button class="category-manage-add" data-action="open-beneficiary-name" data-value="">＋ 新增家庭成员</button></section>${inactiveRows}<p class="planning-note" style="margin:12px 0 0">“共同”不能停用；停用成员仍保留在历史账目和完整备份中。</p></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="家庭成员管理"><div class="sheet-head"><div class="r1"><div><h3>家庭成员</h3><p style="font-size:12px;color:#82636f;margin-top:3px">顺序会同步到快速记账；最多启用 8 个获益方</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><section class="category-manage-group"><div class="category-manage-subs">${rows}</div><button class="category-manage-add" data-action="open-beneficiary-name" data-value="">＋ 新增家庭成员</button></section>${inactiveRows}<p class="planning-note" style="margin:12px 0 0">“共同”不能停用；停用成员仍保留在历史账目和完整备份中。</p></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});
 }
 function openBeneficiaryNameForm(id=''){const member=id?prefs.beneficiaries.find(item=>item.id===id):null;if(id&&!member)return;beneficiaryEditorId=id;const title=member?'修改成员名称':'新增家庭成员';document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="${title}"><div class="sheet-head"><div class="r1"><h3>${title}</h3><button class="x back" data-action="open-beneficiary-manager" aria-label="返回家庭成员">‹</button></div></div><div class="sheet-body"><div class="field"><label for="beneficiaryName">成员名称</label><input id="beneficiaryName" type="text" maxlength="6" value="${member?esc(member.name):''}" placeholder="1 至 6 个字"></div></div><div class="sheet-foot"><button class="save-btn e" data-action="save-beneficiary-name">保存</button></div></div></div>`;document.body.style.overflow='hidden';document.getElementById('beneficiaryName').focus({preventScroll:true});guardModalInputs(['beneficiaryName']);}
 function saveBeneficiaryName(){const name=document.getElementById('beneficiaryName').value.trim().slice(0,6);if(!name){toast('请输入成员名称');return;}if(prefs.beneficiaries.some(item=>item.id!==beneficiaryEditorId&&item.name===name)){toast('成员名称不能重复');return;}const previous=cloneSettings();if(beneficiaryEditorId){const member=prefs.beneficiaries.find(item=>item.id===beneficiaryEditorId);if(!member)return;member.name=name;}else{if(prefs.beneficiaries.filter(item=>item.active).length>=8){toast('最多启用 8 个获益方');return;}prefs.beneficiaries.push({id:uuid(),name,kind:'member',active:true});}beneficiaryEditorId='';persistBeneficiaryChange(previous,'家庭成员已保存');}
@@ -915,9 +917,10 @@ function setDefaultBeneficiary(id){if(!prefs.beneficiaries.some(item=>item.id===
 
 /* ============ 备份 ============ */
 function openDataManagement(){
-  const backup=backupStatus(),upgrade=`<div class="rescue">检测到 schema v4 或更早版本的本地数据。v5 不会读取、覆盖或删除旧数据；可以导入转换后的 v5 备份，也可以保留旧数据并从空白 v5 账本开始。</div>`;document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据管理"><div class="sheet-head"><div class="r1"><div><h3>数据管理</h3><p style="font-size:12px;color:#64748b;margin-top:3px">账目、家庭设置和规划都保存在当前浏览器</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body">${persistentNoticeMarkup()}${upgradeRequired?upgrade:`<p class="backup-status ${backup.warn?'warn':''}">${esc(backup.text)}</p>`}${storageLocked&&!upgradeRequired?`<div class="rescue">检测到数据异常：${esc(recoveryError)}。为避免覆盖原始内容，新增、编辑和删除已暂停。</div>`:''}<div class="backup"><button data-action="import-trigger">${icon('import')}导入 v5 备份</button>${!storageLocked?`<button data-action="export">${icon('export')}导出完整备份</button>`:''}${storageLocked&&!upgradeRequired?`<button data-action="open-recovery">数据救援</button>`:''}${upgradeRequired?`<button data-action="open-start-fresh">开始空白 v5 账本</button>`:''}${!storageLocked?`<button class="family-settings" data-action="open-beneficiary-manager">${icon('people')}家庭成员 ${icon('right')}</button>`:''}</div></div></div></div>`;document.body.style.overflow='hidden';
+  const backup=backupStatus(),upgrade=`<div class="rescue">检测到 schema v4 或更早版本的本地数据。v5 不会读取、覆盖或删除旧数据；可以导入转换后的 v5 备份，也可以保留旧数据并从空白 v5 账本开始。</div>`;document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据管理"><div class="sheet-head"><div class="r1"><div><h3>数据管理</h3><p style="font-size:12px;color:#82636f;margin-top:3px">账目、家庭设置和规划都保存在当前浏览器</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body">${persistentNoticeMarkup()}${upgradeRequired?upgrade:`<p class="backup-status ${backup.warn?'warn':''}">${esc(backup.text)}</p>`}${storageLocked&&!upgradeRequired?`<div class="rescue">检测到数据异常：${esc(recoveryError)}。为避免覆盖原始内容，新增、编辑和删除已暂停。</div>`:''}<div class="backup"><button data-action="import-trigger">${icon('import')}导入 v5 备份</button>${!storageLocked?`<button data-action="export">${icon('export')}导出完整备份</button>`:''}${storageLocked&&!upgradeRequired?`<button data-action="open-recovery">数据救援</button>`:''}${upgradeRequired?`<button data-action="open-start-fresh">开始空白 v5 账本</button>`:''}${!storageLocked?`<button class="family-settings" data-action="open-beneficiary-manager">${icon('people')}家庭成员 ${icon('right')}</button>`:''}</div>${updatePanel()}</div></div></div>`;document.body.style.overflow='hidden';
+  syncUpdateUI();
 }
-function openStartFresh(){document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="开始空白 v5 账本"><div class="sheet-head"><div class="r1"><div><h3>开始空白 v5 账本</h3><p style="font-size:12px;color:#64748b;margin-top:3px">旧版本地数据会原样保留</p></div><button class="x back" data-action="open-data-management" aria-label="返回数据管理">‹</button></div></div><div class="sheet-body"><div class="rescue">新账本会从 0 笔支出和默认家庭设置开始。应用不会删除旧数据，但 v5 页面之后只读取新存储。</div><p style="font-size:13px;color:#64748b;line-height:1.7">如果还要保留历史账目，请先退出并使用一次性转换工具；确认不需要后再继续。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="confirm-start-fresh">确认开始空白账本</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});}
+function openStartFresh(){document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="开始空白 v5 账本"><div class="sheet-head"><div class="r1"><div><h3>开始空白 v5 账本</h3><p style="font-size:12px;color:#82636f;margin-top:3px">旧版本地数据会原样保留</p></div><button class="x back" data-action="open-data-management" aria-label="返回数据管理">‹</button></div></div><div class="sheet-body"><div class="rescue">新账本会从 0 笔支出和默认家庭设置开始。应用不会删除旧数据，但 v5 页面之后只读取新存储。</div><p style="font-size:13px;color:#82636f;line-height:1.7">如果还要保留历史账目，请先退出并使用一次性转换工具；确认不需要后再继续。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="confirm-start-fresh">确认开始空白账本</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});}
 function confirmStartFresh(){const nextSettings=defaultSettings(),nextPlans=defaultPlans();if(!persistFullRestore([],nextSettings,nextPlans,true))return;try{localStorage.removeItem(META_KEY);}catch(error){}prefs=nextSettings;decisions=nextPlans;state.records=[];refreshDerivedSettings(prefs);upgradeRequired=false;storageLocked=false;backupMeta={};closeModals();render();toast('空白 v5 账本已启用');}
 function downloadText(content,filename,type='application/json'){
   const blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');
@@ -928,7 +931,7 @@ function exportData(prefix='完整账本备份',showToast=true){
   if(showToast)toast('备份文件已生成');
 }
 function openBackupSavedConfirmation(){
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认备份已保存"><div class="sheet-head"><div class="r1"><div><h3>确认备份已保存</h3><p style="font-size:12px;color:#64748b;margin-top:3px">恢复前保护当前账本</p></div><button class="x back" data-action="open-import-preview" aria-label="返回导入预览">‹</button></div></div><div class="sheet-body"><p style="font-size:14px;color:#64748b;line-height:1.7">备份文件已经生成。请先在手机“文件”或浏览器下载记录中确认文件真实存在，再继续。</p><div class="rescue" style="margin-top:12px">确认后会立即用待导入文件完整替换当前账本。</div></div><div class="sheet-foot"><button class="save-btn e" data-action="confirm-backup-saved">已保存，继续恢复</button></div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认备份已保存"><div class="sheet-head"><div class="r1"><div><h3>确认备份已保存</h3><p style="font-size:12px;color:#82636f;margin-top:3px">恢复前保护当前账本</p></div><button class="x back" data-action="open-import-preview" aria-label="返回导入预览">‹</button></div></div><div class="sheet-body"><p style="font-size:14px;color:#82636f;line-height:1.7">备份文件已经生成。请先在手机“文件”或浏览器下载记录中确认文件真实存在，再继续。</p><div class="rescue" style="margin-top:12px">确认后会立即用待导入文件完整替换当前账本。</div></div><div class="sheet-foot"><button class="save-btn e" data-action="confirm-backup-saved">已保存，继续恢复</button></div></div></div>`;
   document.body.style.overflow='hidden';
 }
 function startExport(){
@@ -943,7 +946,7 @@ function confirmBackupSaved(){
   applyImport('full',true);
 }
 function openRecovery(){
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据救援"><div class="sheet-head"><div class="r1"><h3>数据救援</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="rescue">检测结果：${esc(recoveryError)}。当前成功读取 ${state.records.length} 笔有效记录。</div><p style="font-size:13px;color:#64748b;line-height:1.7">请先下载未经处理的原始内容。确认文件已经保存后，才能用当前有效记录重建本地账本。</p></div><div class="sheet-foot"><div class="backup"><button data-action="download-recovery">⬇️ 下载原始数据</button><button data-action="accept-recovery">保留有效记录</button></div></div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据救援"><div class="sheet-head"><div class="r1"><h3>数据救援</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="rescue">检测结果：${esc(recoveryError)}。当前成功读取 ${state.records.length} 笔有效记录。</div><p style="font-size:13px;color:#82636f;line-height:1.7">请先下载未经处理的原始内容。确认文件已经保存后，才能用当前有效记录重建本地账本。</p></div><div class="sheet-foot"><div class="backup"><button data-action="download-recovery">⬇️ 下载原始数据</button><button data-action="accept-recovery">保留有效记录</button></div></div></div></div>`;
   document.body.style.overflow='hidden';
 }
 function downloadRecovery(showToast=true){
@@ -977,7 +980,7 @@ function openImportPreview(){
   const expense=sumType(records);
   const exportedAt=pendingImport.source.exportedAt&&Number.isFinite(Date.parse(pendingImport.source.exportedAt))?new Date(pendingImport.source.exportedAt).toLocaleString('zh-CN'):'未提供';
   const settings=pendingImport.settings,plans=pendingImport.plans;
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认导入"><div class="sheet-head"><div class="r1"><h3>确认完整恢复</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><p style="font-size:13px;color:#64748b;line-height:1.7">文件：${esc(pendingImport.source.name)}<br>格式：${pendingImport.source.format}<br>导出时间：${exportedAt}<br>日期范围：${span}</p><div class="summary-grid"><div>支出记录<b>${records.length} 笔</b></div><div>支出合计<b>¥${fmt(expense)}</b></div><div>家庭成员<b>${settings.beneficiaries.length} 个</b></div><div>支出属性<b>4 种</b></div><div>正式专项<b>${plans.projects.length} 个</b></div><div>财务目标<b>${plans.goals.length} 个</b></div></div><p style="font-size:12px;color:#64748b;line-height:1.6;margin-top:12px">恢复会完整替换当前 v5 账目、家庭设置和规划。当前已有 v5 数据时，会先生成保护备份，并在你确认文件真实保存后继续。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="apply-import" data-value="full">确认完整恢复</button></div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认导入"><div class="sheet-head"><div class="r1"><h3>确认完整恢复</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><p style="font-size:13px;color:#82636f;line-height:1.7">文件：${esc(pendingImport.source.name)}<br>格式：${pendingImport.source.format}<br>导出时间：${exportedAt}<br>日期范围：${span}</p><div class="summary-grid"><div>支出记录<b>${records.length} 笔</b></div><div>支出合计<b>¥${fmt(expense)}</b></div><div>家庭成员<b>${settings.beneficiaries.length} 个</b></div><div>支出属性<b>4 种</b></div><div>正式专项<b>${plans.projects.length} 个</b></div><div>财务目标<b>${plans.goals.length} 个</b></div></div><p style="font-size:12px;color:#82636f;line-height:1.6;margin-top:12px">恢复会完整替换当前 v5 账目、家庭设置和规划。当前已有 v5 数据时，会先生成保护备份，并在你确认文件真实保存后继续。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="apply-import" data-value="full">确认完整恢复</button></div></div></div>`;
   document.body.style.overflow='hidden';
 }
 function applyImport(mode,backupConfirmed=false){
@@ -1009,6 +1012,7 @@ document.addEventListener('click',event=>{
     'undo-delete':undoDelete,'undo-add':undoAdd,'undo-no-spend':undoNoSpend,'close-modal':requestCloseModals,'close-overlay':requestCloseModals,
     'select-record-context':()=>selectRecordContext(value),'select-record-project':()=>selectRecordProject(value||''),'toggle-project-picker':toggleProjectPicker,'select-spending-type':()=>selectSpendingType(value),'select-quick-scene':()=>applyQuickScene(value),'select-note-suggestion':()=>applyNoteSuggestion(value),'toggle-quick-scenes':toggleQuickScenes,
     'toggle-form-no-spend':toggleFormNoSpend,'save-record':doSave,
+    'check-update':checkForUpdate,'apply-update':applyUpdate,
     'open-data-management':openDataManagement,'open-start-fresh':openStartFresh,'confirm-start-fresh':confirmStartFresh,
     'open-beneficiary-manager':()=>requestModalTransition(openBeneficiaryManager),'open-beneficiary-name':()=>openBeneficiaryNameForm(value),'save-beneficiary-name':saveBeneficiaryName,'move-beneficiary':()=>moveBeneficiary(value),'toggle-beneficiary':()=>toggleBeneficiary(value),'set-default-beneficiary':()=>setDefaultBeneficiary(value),
     'export':startExport,'confirm-backup-saved':confirmBackupSaved,'open-import-preview':()=>requestModalTransition(returnToImportPreview),'import-trigger':()=>document.getElementById('importFile').click(),
@@ -1050,7 +1054,99 @@ document.addEventListener('keydown',event=>{
 });
 window.addEventListener('resize',syncRecordViewport);
 if(window.visualViewport){window.visualViewport.addEventListener('resize',syncRecordViewport);window.visualViewport.addEventListener('scroll',syncRecordViewport);}
+/* ============ 离线更新 ============ */
+const APP_VERSION=document.querySelector('meta[name="app-version"]')?.content;
+const canUpdate='serviceWorker' in navigator&&location.protocol!=='file:'&&!new URLSearchParams(location.search).has('no-sw');
+let registration,checking=false,readyVersion='',updateStatus='',reloading=false;
+function updatePanel(){
+  return `<div class="app-version"><div>账本版本 ${esc(APP_VERSION||'本地')}<small id="updateStatus" role="status"></small></div>
+    ${canUpdate?'<button class="soft-btn" id="checkUpdate" data-action="check-update">检查更新</button>':''}</div>`;
+}
+function syncUpdateUI(){
+  if(!canUpdate)return;
+  const panel=document.getElementById('checkUpdate'),notice=document.getElementById('updateNotice');
+  if(panel){
+    document.getElementById('updateStatus').textContent=readyVersion?'新版已下载，可以离线使用':updateStatus;
+    panel.dataset.action=readyVersion?'apply-update':'check-update';
+    panel.disabled=checking&&!readyVersion;
+    panel.textContent=readyVersion?'立即更新':checking?'检查中…':'检查更新';
+  }
+  if(notice){
+    notice.hidden=!readyVersion||!!panel;
+    if(notice.hidden)delete notice.dataset.action;
+    else notice.dataset.action='apply-update';
+  }
+}
+function hasUndo(){return !!(addedUndo||deletedUndo||noSpendUndo);}
+function applyUpdate(){
+  if(!readyVersion||reloading)return;
+  const changed=[...document.querySelectorAll('.page input,.page textarea')].some(field=>field.defaultValue!==field.value)
+    ||[...document.querySelectorAll('.page option')].some(option=>option.selected!==option.defaultSelected);
+  if((changed||hasUndo())&&!confirm('更新会刷新页面，未保存的输入和撤销机会将丢失。确定立即更新？'))return;
+  reloading=true;
+  location.reload();
+}
+function requestWorkerVersion(){
+  navigator.serviceWorker.controller?.postMessage('ledger-version');
+}
+function receiveWorkerVersion(event){
+  const message=event.data;
+  if(event.source!==navigator.serviceWorker.controller||message?.type!=='ledger-version'||!/^\d{8}-\d+$/.test(message.version))return;
+  if(message.version.localeCompare(APP_VERSION,'en',{numeric:true})<=0||readyVersion===message.version)return;
+  readyVersion=message.version;
+  syncUpdateUI();
+  applyWhenIdle();
+}
+function applyWhenIdle(){
+  // A background update must never dismiss a form, interrupt undo or reset an active view.
+  if(document.visibilityState==='visible'&&state.tab==='home'&&state.calendarAnchor===todayStr()&&monthKey()===todayStr().slice(0,7)&&window.scrollY<10&&
+    !document.querySelector('#modals [role="dialog"]')&&!hasUndo()&&!persistentError&&!storageLocked)applyUpdate();
+}
+async function checkForUpdate(){
+  if(readyVersion){applyWhenIdle();return;}
+  if(checking||reloading)return;
+  checking=true;
+  updateStatus='正在检查新版本…';
+  syncUpdateUI();
+  try{
+    requestWorkerVersion();
+    if(!navigator.onLine){updateStatus='当前离线，联网后可检查更新';return;}
+    if(!registration)registration=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
+    if(!registration.installing)await registration.update();
+    const worker=registration.installing||registration.waiting;
+    if(worker){
+      updateStatus='正在下载新版…';
+      syncUpdateUI();
+      await new Promise((resolve,reject)=>{
+        function onChange(){
+          if(worker.state==='activated'||worker.state==='redundant'){
+            worker.removeEventListener('statechange',onChange);
+            if(worker.state==='activated')resolve();
+            else reject(new Error('安装失败'));
+          }
+        }
+        worker.addEventListener('statechange',onChange);
+        onChange();
+      });
+    }
+    requestWorkerVersion();
+    updateStatus='已是最新版本';
+  }catch{
+    updateStatus='更新未完成，请稍后重试';
+  }finally{
+    checking=false;
+    syncUpdateUI();
+  }
+}
+if(canUpdate){
+  navigator.serviceWorker.addEventListener('controllerchange',requestWorkerVersion);
+  navigator.serviceWorker.addEventListener('message',receiveWorkerVersion);
+  window.addEventListener('load',checkForUpdate);
+  window.addEventListener('online',checkForUpdate);
+  window.addEventListener('focus',checkForUpdate);
+  window.addEventListener('pageshow',event=>{if(event.persisted)checkForUpdate();});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkForUpdate();});
+}
 
 render();
 if(loaded.notice)setTimeout(()=>toast(loaded.notice),0);
-if('serviceWorker' in navigator&&location.protocol!=='file:'&&!new URLSearchParams(location.search).has('no-sw'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));

@@ -2,47 +2,81 @@ import assert from 'node:assert/strict';
 import {access,readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
-const listeners={},deleted=[],opened=[],cachedShell=[],cachePuts=[];
-const cachedIndex={source:'cached-index'},cachedAsset={source:'cached-asset'};
-let fetchImpl=async()=>({ok:true,clone(){return this;}});
+const scope='https://example.test/CassieProject/',version='20261212-2';
+const cacheName='cassie-account-v5-'+version;
+const legacyNames=[
+  'cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6',
+  ...['20260722-1','20260724-1','20260725-1','20260729-1','20260729-2','20260730-1',
+    '20260730-2','20260731-1','20260801-2','20260807-1','20260812-1','20261212-1'].map(id=>'cassie-account-v5-'+id),
+];
+const released=path=>new URL(path+'?v='+version,scope).href;
+const indexURL=released('index.html');
+const assets=['styles.css','js/model.js','js/storage.js','js/app.js','manifest.webmanifest',
+  'icons/icon.svg','icons/icon-192.png','icons/icon-512.png','icons/sky.svg','icons/journal.svg'];
+const readDoc=path=>readFile(new URL('../docs/'+path,import.meta.url),'utf8');
+const html=await readDoc('index.html'),appSource=await readDoc('js/app.js'),stylesSource=await readDoc('styles.css');
+const manifest=JSON.parse(await readDoc('manifest.webmanifest'));
+assert.ok(html.includes(`<meta name="app-version" content="${version}">`));
+assert.equal(manifest.start_url,'./');
+assert.equal(manifest.scope,'./');
+for(const file of ['index.html',...assets])await access(new URL('../docs/'+file,import.meta.url));
+
+const listeners={},deleted=[],opened=[],cachedShell=[],cachePuts=[],messages=[];
+const cachedIndex=new Response(html),cachedAsset=new Response('cached stylesheet');
+const staleHTML=html.replaceAll(version,'20261212-1');
+let skipCount=0,claimCount=0,installedIndex=cachedIndex;
+let fetchImpl=async()=>{throw new Error('offline');};
+const cache={
+  addAll:async requests=>cachedShell.push(...requests),
+  match:async request=>{
+    const url=request.url||request;
+    if(url===indexURL)return installedIndex;
+    if(url===released('styles.css'))return cachedAsset;
+  },
+  put:async(key,value)=>{cachePuts.push({key,value});},
+};
 const context=vm.createContext({
-  URL,
+  URL,Request,AbortController,setTimeout,clearTimeout,
   self:{
+    registration:{scope},
     addEventListener:(type,handler)=>{listeners[type]=handler;},
-    skipWaiting:async()=>{},
-    clients:{claim:async()=>{}},
-    location:{origin:'https://example.test'},
+    skipWaiting:async()=>{skipCount++;},
+    clients:{claim:async()=>{claimCount++;}},
+    location:{origin:new URL(scope).origin},
   },
   caches:{
-    open:async name=>{opened.push(name);return {addAll:async files=>cachedShell.push(...files),put:async(key,value)=>{cachePuts.push({key,value});}};},
-    keys:async()=>['cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6','cassie-account-v5-20260722-1','cassie-account-v5-20260724-1','cassie-account-v5-20260725-1','cassie-account-v5-20260729-1','cassie-account-v5-20260729-2','cassie-account-v5-20260730-1','cassie-account-v5-20260730-2','cassie-account-v5-20260731-1','cassie-account-v5-20260801-2','cassie-account-v5-20260807-1','cassie-account-v5-20260812-1'],
+    open:async name=>{opened.push(name);return cache;},
+    keys:async()=>[...legacyNames,cacheName,'other-app-v3','cassie-account-notes'],
     delete:async name=>{deleted.push(name);return true;},
-    match:async request=>request==='./index.html'?cachedIndex:String(request.url||request).endsWith('/styles.css')?cachedAsset:null,
   },
   fetch:(...args)=>fetchImpl(...args),
 });
-vm.runInContext(await readFile(new URL('../docs/sw.js',import.meta.url),'utf8'),context);
-let installPromise;
-listeners.install({waitUntil:promise=>{installPromise=promise;}});
-await installPromise;
-assert.deepEqual(opened,['cassie-account-v5-20261212-1']);
-assert.equal(cachedShell.includes('./styles.css'),true);
-assert.equal(cachedShell.includes('./js/model.js'),true);
-assert.equal(cachedShell.includes('./js/storage.js'),true);
-assert.equal(cachedShell.includes('./js/app.js'),true);
-assert.equal(cachedShell.includes('./icons/sky.svg'),true);
-assert.equal(cachedShell.includes('./icons/journal.svg'),true);
-for(const entry of cachedShell){
-  const relative=entry==='./'?'index.html':entry.replace(/^\.\//,'');
-  await access(new URL('../docs/'+relative,import.meta.url));
+vm.runInContext(await readDoc('sw.js'),context);
+function lifecycle(type){
+  let pending;
+  listeners[type]({waitUntil:promise=>{pending=promise;}});
+  assert.ok(pending);
+  return pending;
 }
-let activatePromise;
-listeners.activate({waitUntil:promise=>{activatePromise=promise;}});
-await activatePromise;
-assert.deepEqual(deleted,['cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6','cassie-account-v5-20260722-1','cassie-account-v5-20260724-1','cassie-account-v5-20260725-1','cassie-account-v5-20260729-1','cassie-account-v5-20260729-2','cassie-account-v5-20260730-1','cassie-account-v5-20260730-2','cassie-account-v5-20260731-1','cassie-account-v5-20260801-2','cassie-account-v5-20260807-1','cassie-account-v5-20260812-1']);
+installedIndex=new Response(staleHTML);
+await assert.rejects(lifecycle('install'),/账本入口与离线版本不一致/);
+assert.equal(skipCount,0);
+installedIndex=cachedIndex;
+cachedShell.length=0;
+await lifecycle('install');
+assert.equal(skipCount,1);
+assert.deepEqual(opened,[cacheName,cacheName]);
+assert.deepEqual(cachedShell.map(request=>request.url).sort(),[indexURL,...assets.map(released)].sort());
+assert.ok(cachedShell.every(request=>request.cache==='reload'));
+await lifecycle('activate');
+assert.deepEqual(deleted,legacyNames);
+assert.equal(claimCount,1);
 
-const appSource=await readFile(new URL('../docs/js/app.js',import.meta.url),'utf8');
-const stylesSource=await readFile(new URL('../docs/styles.css',import.meta.url),'utf8');
+const source={postMessage:message=>messages.push({...message})};
+listeners.message({data:'unrelated',source});
+listeners.message({data:'ledger-version',source});
+assert.deepEqual(messages,[{type:'ledger-version',version}]);
+
 assert.equal(appSource.indexOf('data-action="import-trigger"')<appSource.indexOf('data-action="export"'),true);
 assert.match(appSource,/record-overlay/);
 assert.match(appSource,/setRecordNoteSearchMode/);
@@ -121,28 +155,57 @@ assert.deepEqual({...vm.runInContext('recordKeyboardViewportState(844,720,true)'
 assert.deepEqual({...vm.runInContext('recordKeyboardViewportState(844,790,true)',keyboardContext)},{keyboardSeen:true,keyboardClosed:true});
 assert.deepEqual({...vm.runInContext('recordKeyboardViewportState(844,800,false)',keyboardContext)},{keyboardSeen:false,keyboardClosed:false});
 
-fetchImpl=async()=>{throw new Error('offline');};
-let navigationResponse;
-listeners.fetch({
-  request:{method:'GET',url:'https://example.test/',mode:'navigate'},
-  respondWith:promise=>{navigationResponse=promise;},
-});
-assert.equal(await navigationResponse,cachedIndex);
+function dispatch(path,mode='navigate',method='GET'){
+  let result;
+  const request={method,url:new URL(path,scope).href,mode};
+  listeners.fetch({request,respondWith:promise=>{result=promise;}});
+  return result;
+}
+assert.equal(await dispatch('./'),cachedIndex);
+assert.equal(await dispatch(released('styles.css'),'no-cors'),cachedAsset);
+for(const response of [new Response(html,{status:503}),new Response(staleHTML)]){
+  fetchImpl=async()=>response;
+  assert.equal(await dispatch('index.html?from=home'),cachedIndex);
+}
+// Simulate the navigation deadline without waiting for a real network timeout.
+let timedOut;
+context.setTimeout=callback=>callback();
+fetchImpl=async(request,{signal})=>{
+  timedOut=signal.aborted;
+  signal.throwIfAborted();
+  return new Response(html);
+};
+assert.equal(await dispatch('./'),cachedIndex);
+assert.equal(timedOut,true);
+context.setTimeout=setTimeout;
+assert.equal(cachePuts.length,0);
 
-let assetResponse;
-listeners.fetch({
-  request:{method:'GET',url:'https://example.test/styles.css',mode:'no-cors'},
-  respondWith:promise=>{assetResponse=promise;},
-});
-assert.equal(await assetResponse,cachedAsset);
+const freshIndex=new Response(html+'<!-- fresh -->');
+let navigationOptions;
+fetchImpl=async(request,options)=>{navigationOptions=options;return freshIndex;};
+assert.equal(await dispatch('./'),freshIndex);
+assert.equal(navigationOptions.cache,'no-store');
+assert.equal(cachePuts.length,1);
+assert.equal(cachePuts[0].key,indexURL);
+assert.equal(await cachePuts[0].value.text(),await freshIndex.text());
 
-const freshIndex={ok:true,clone(){return this;}};
-fetchImpl=async()=>freshIndex;
-listeners.fetch({
-  request:{method:'GET',url:'https://example.test/',mode:'navigate'},
-  respondWith:promise=>{navigationResponse=promise;},
-});
-assert.equal(await navigationResponse,freshIndex);
-await new Promise(resolve=>setTimeout(resolve,0));
-assert.equal(cachePuts.some(item=>item.key==='./index.html'&&item.value===freshIndex),true);
+const script=new Response('new script');
+let missOptions;
+fetchImpl=async(request,options)=>{missOptions=options;return script;};
+assert.equal(await dispatch(released('js/app.js'),'no-cors'),script);
+assert.equal(missOptions.cache,'reload');
+assert.ok(opened.every(name=>name===cacheName));
+assert.equal(dispatch('./','navigate','POST'),undefined);
+assert.equal(dispatch('../another-app/'),undefined);
+assert.equal(dispatch('other.html'),undefined);
+assert.equal(dispatch('styles.css?v=20261212-1','no-cors'),undefined);
+assert.equal(dispatch('https://cdn.example.test/styles.css','no-cors'),undefined);
+
+// A stale reference in any of these files would bypass the worker's exact URL match.
+const references=[
+  ...Array.from((html+appSource).matchAll(/(?:src|href)="(\.\/[^"]+)"/g),match=>match[1]),
+  ...Array.from(stylesSource.matchAll(/url\(["']?(\.\/[^"')]+)/g),match=>match[1]),
+  ...manifest.icons.map(icon=>icon.src),
+];
+assert.deepEqual(new Set(references.map(path=>new URL(path,scope).href)),new Set(assets.map(released)));
 console.log('PWA shell validation passed');
