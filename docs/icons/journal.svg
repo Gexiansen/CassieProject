@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110">
+  <defs>
+    <linearGradient id="page" x2=".4" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#eef4ff"/></linearGradient>
+    <linearGradient id="book" x2=".4" y2="1"><stop stop-color="#90b6ff"/><stop offset="1" stop-color="#4169ea"/></linearGradient>
+  </defs>
+  <path fill="#edf3ff" d="M23 92a18 18 0 0 1-2-34 32 32 0 0 1 39-30c22-32 75-15 72 25 25 10 14 40-6 39Z"/>
+  <ellipse cx="80" cy="95" rx="49" ry="4" fill="#dfe8ff"/>
+  <g transform="rotate(-9 80 62)">
+    <rect x="48" y="18" width="64" height="75" rx="8" fill="url(#book)"/>
+    <rect x="51" y="15" width="58" height="73" rx="6" fill="url(#page)" stroke="#aac4ff" stroke-width="1.6"/>
+    <path d="M66 12v8m13-8v8m13-8v8" stroke="#547fee" stroke-width="4" stroke-linecap="round"/>
+    <path d="M63 37h30m-30 11h20M63 59h14m-14 11h22" stroke="#b3cbff" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(39 111 62)">
+    <rect x="103" y="29" width="15" height="46" rx="4" fill="#ffbd58"/>
+    <path d="M103 35h15v6h-15Z" fill="#fff0cf"/>
+    <path d="M110 41h8v34h-8Z" fill="#f79a49"/>
+    <path d="m103 75 7 16 8-16Z" fill="#ffdab6"/><path d="m107 85 3 6 3-6Z" fill="#344c97"/>
+  </g>
+  <path d="M26 30v12m-6-6h12m103 28v8m-4-4h8" stroke="#7ea5f9" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="33" cy="73" r="3" fill="#ffc168"/><circle cx="118" cy="17" r="3" fill="#ffcc72"/>
+</svg>

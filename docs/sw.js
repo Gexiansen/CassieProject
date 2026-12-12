@@ -1,5 +1,5 @@
-const CACHE_NAME='cassie-account-v5-20260812-1';
-const APP_SHELL=['./','./index.html','./styles.css','./js/model.js','./js/storage.js','./js/app.js','./manifest.webmanifest','./icons/icon.svg','./icons/icon-192.png','./icons/icon-512.png'];
+const CACHE_NAME='cassie-account-v5-20261212-1';
+const APP_SHELL=['./','./index.html','./styles.css','./js/model.js','./js/storage.js','./js/app.js','./manifest.webmanifest','./icons/icon.svg','./icons/icon-192.png','./icons/icon-512.png','./icons/sky.svg','./icons/journal.svg'];
 
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.addAll(APP_SHELL)).then(()=>self.skipWaiting()));

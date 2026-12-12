@@ -1,13 +1,13 @@
 {
   "name": "我的小账本",
   "short_name": "小账本",
-  "description": "离线可用的个人日常收支账本",
+  "description": "离线可用的个人日常支出账本",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#eef2ff",
-  "theme_color": "#6366f1",
+  "background_color": "#f4f7fc",
+  "theme_color": "#345fe9",
   "icons": [
     {
       "src": "./icons/icon-192.png",

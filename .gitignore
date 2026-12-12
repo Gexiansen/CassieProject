@@ -17,4 +17,5 @@ build/
 .codex/
 .claude/
 .agents/
+.tmp/
 
