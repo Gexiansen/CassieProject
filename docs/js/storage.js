@@ -5,7 +5,36 @@ const SETTINGS_KEY='cassie_settings_v5';
 const PLANS_KEY='cassie_plans_v5';
 const META_KEY='cassie_backup_meta_v5';
 const LEGACY_KEYS=['cassie_records_v4','cassie_settings_v4','cassie_plans_v4','cassie_backup_meta_v4','myBudgetBook_v2','myBudgetBook_v1','myBudgetBook_meta_v1','myBudgetBook_prefs_v1','myBudgetBook_decisions_v1'];
-let recoveryRaw='',recoveryError='',recoveryDownloaded=false,storageReadError='';
+let recoveryError='',recoveryDownloaded=false,storageReadError='';
+
+// Keep the exact values read by this page. A clock timestamp alone can be
+// repeated by another tab or restored from a backup.
+const LEDGER_KEYS=[RECORDS_KEY,SETTINGS_KEY,PLANS_KEY];
+const ledgerSnapshot=new Map();
+function readLedgerValue(key){
+  const raw=localStorage.getItem(key);
+  ledgerSnapshot.set(key,raw);
+  return raw;
+}
+function writeLedgerValue(key,value,snapshot=ledgerSnapshot){
+  const raw=JSON.stringify(value);
+  localStorage.setItem(key,raw);
+  snapshot.set(key,raw);
+}
+function ledgerIsCurrent(keys=LEDGER_KEYS){
+  return keys.every(key=>!ledgerSnapshot.has(key)||localStorage.getItem(key)===ledgerSnapshot.get(key));
+}
+function reportLedgerConflict(){
+  reportStorageError('其他页面已更新账本，本次操作未执行。请先复制未保存的内容，再关闭弹窗或刷新页面，核对最新数据后重试。');
+  return false;
+}
+function requireCurrentLedger(){
+  try{
+    if(ledgerIsCurrent())return true;
+    return reportLedgerConflict();
+  }catch(error){reportStorageError('无法核对本地账本，已暂停操作：'+error.message);}
+  return false;
+}
 
 function uuid(){
   if(globalThis.crypto&&typeof globalThis.crypto.randomUUID==='function')return globalThis.crypto.randomUUID();
@@ -25,7 +54,7 @@ function validYearMonth(value){if(!/^\d{4}-\d{2}$/.test(value))return false;cons
 function validId(value){return typeof value==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(value);}
 function validIso(value){return typeof value==='string'&&Number.isFinite(Date.parse(value));}
 function cleanText(value,max){return typeof value==='string'?value.trim().slice(0,max):'';}
-function captureReadError(label,raw,error){storageReadError=label+'读取异常：'+error.message;recoveryRaw+=(recoveryRaw?'\n\n':'')+'【'+label+'】\n'+raw;recoveryError=storageReadError;}
+function captureReadError(label,error){storageReadError=label+'读取异常：'+error.message;recoveryError=storageReadError;}
 function reportStorageError(message){if(typeof setPersistentError==='function')setPersistentError(message);else toast(message);}
 
 function defaultSettings(){return {schemaVersion:SCHEMA_VERSION,updatedAt:'',defaultBeneficiaryId:'family',beneficiaries:defaultBeneficiaries()};}
@@ -46,16 +75,17 @@ function normalizeSettings(source){
   return {schemaVersion:SCHEMA_VERSION,updatedAt:validIso(source.updatedAt)?new Date(source.updatedAt).toISOString():'',defaultBeneficiaryId,beneficiaries};
 }
 function readSettings(){
-  const raw=localStorage.getItem(SETTINGS_KEY);if(!raw)return defaultSettings();
-  try{return normalizeSettings(JSON.parse(raw));}catch(error){captureReadError('设置数据',raw,error);return defaultSettings();}
+  const raw=readLedgerValue(SETTINGS_KEY);if(raw===null)return defaultSettings();
+  try{return normalizeSettings(JSON.parse(raw));}catch(error){captureReadError('设置数据',error);return defaultSettings();}
 }
 function saveSettings(){
   if(storageLocked){toast('请先处理数据救援，再调整设置');return false;}
+  if(!requireCurrentLedger())return false;
   let previousRaw=null;
   try{
     previousRaw=localStorage.getItem(SETTINGS_KEY);
     const candidate={...prefs,schemaVersion:SCHEMA_VERSION,updatedAt:new Date().toISOString()},normalized=normalizeSettings(candidate);
-    localStorage.setItem(SETTINGS_KEY,JSON.stringify(normalized));
+    writeLedgerValue(SETTINGS_KEY,normalized);
     prefs=normalized;refreshDerivedSettings(prefs);return true;
   }catch(error){
     try{prefs=previousRaw===null?defaultSettings():normalizeSettings(JSON.parse(previousRaw));refreshDerivedSettings(prefs);}catch(restoreError){}
@@ -111,16 +141,17 @@ function normalizePlans(source){
   return plans;
 }
 function readPlans(){
-  const raw=localStorage.getItem(PLANS_KEY);if(!raw)return defaultPlans();
-  try{return normalizePlans(JSON.parse(raw));}catch(error){captureReadError('规划数据',raw,error);return defaultPlans();}
+  const raw=readLedgerValue(PLANS_KEY);if(raw===null)return defaultPlans();
+  try{return normalizePlans(JSON.parse(raw));}catch(error){captureReadError('规划数据',error);return defaultPlans();}
 }
 function saveDecisions(){
   if(storageLocked){toast('请先处理数据救援，再调整规划');return false;}
+  if(!requireCurrentLedger())return false;
   let previousRaw=null;
   try{
     previousRaw=localStorage.getItem(PLANS_KEY);
     const candidate={...decisions,schemaVersion:SCHEMA_VERSION,updatedAt:new Date().toISOString()},normalized=normalizePlans(candidate);
-    localStorage.setItem(PLANS_KEY,JSON.stringify(normalized));
+    writeLedgerValue(PLANS_KEY,normalized);
     decisions=normalized;return true;
   }catch(error){
     try{decisions=previousRaw===null?defaultPlans():normalizePlans(JSON.parse(previousRaw));}catch(restoreError){}
@@ -149,30 +180,73 @@ function normalizeRecords(input,settings=prefs,plans=decisions){
 function recordsEnvelope(records){return {schemaVersion:SCHEMA_VERSION,updatedAt:new Date().toISOString(),records};}
 function hasLegacyData(){return LEGACY_KEYS.some(key=>localStorage.getItem(key)!==null);}
 function readStoredData(settings=prefs,plans=decisions){
-  const raw=localStorage.getItem(RECORDS_KEY);
-  if(!raw)return {records:[],notice:storageReadError,locked:!!storageReadError,needsUpgrade:hasLegacyData()};
+  const raw=readLedgerValue(RECORDS_KEY);
+  if(raw===null)return {records:[],notice:storageReadError,locked:!!storageReadError,needsUpgrade:!storageReadError&&!ledgerSnapshot.get(SETTINGS_KEY)&&!ledgerSnapshot.get(PLANS_KEY)&&hasLegacyData()};
   try{
     const parsed=JSON.parse(raw);if(!parsed||parsed.schemaVersion!==SCHEMA_VERSION)throw new Error('账目版本不受支持');
     const result=normalizeRecords(parsed.records,settings,plans);
-    if(result.errors.length){captureReadError('账目数据',raw,new Error(result.errors[0]));return {records:result.records,notice:'发现异常记录，保存功能已暂停',locked:true,needsUpgrade:false};}
+    if(result.errors.length){captureReadError('账目数据',new Error(result.errors[0]));return {records:result.records,notice:'发现异常记录，保存功能已暂停',locked:true,needsUpgrade:false};}
     return {records:result.records,notice:storageReadError,locked:!!storageReadError,needsUpgrade:false};
-  }catch(error){captureReadError('账目数据',raw,error);return {records:[],notice:'账本数据读取异常，原始内容已保留',locked:true,needsUpgrade:false};}
+  }catch(error){captureReadError('账目数据',error);return {records:[],notice:'账本数据读取异常，原始内容已保留',locked:true,needsUpgrade:false};}
 }
-function persist(records,force=false){
-  if(storageLocked&&!force){toast('请先处理数据救援，再继续记账');return false;}
-  try{localStorage.setItem(RECORDS_KEY,JSON.stringify(recordsEnvelope(records)));return true;}catch(error){reportStorageError('保存失败：'+error.message);return false;}
+// A verified, unchanged prefix lets us keep remote appends when adding a
+// record or undoing our own change. Stale edits and deletions still stop.
+function mergeConcurrentAppend(next,raw,undo){
+  const base=state.records;
+  if(!raw||(!undo&&(next.length!==base.length+1||!base.every((item,i)=>item===next[i]))))return null;
+  const stored=JSON.parse(raw);
+  if(stored?.schemaVersion!==SCHEMA_VERSION||!Array.isArray(stored.records)||stored.records.length<=base.length)return null;
+  const {records,errors}=normalizeRecords(stored.records);
+  if(errors.length||!base.every((item,i)=>Object.keys(records[i]).every(key=>item[key]===records[i][key])))return null;
+  if(undo){
+    const ids=new Set(next.map(record=>record.id)),remote=records.slice(base.length);
+    return remote.some(record=>ids.has(record.id))?null:[...next,...remote];
+  }
+  const addition=next[base.length];
+  if(records.some(item=>item.id===addition.id))return null;
+  return [...records,addition];
+}
+function persist(records,{undo=false}={}){
+  if(storageLocked){toast('请先处理数据救援，再继续记账');return false;}
+  try{
+    const raw=localStorage.getItem(RECORDS_KEY);
+    let next=records;
+    if(ledgerSnapshot.has(RECORDS_KEY)&&raw!==ledgerSnapshot.get(RECORDS_KEY)){
+      next=mergeConcurrentAppend(records,raw,undo);
+      if(!next)return reportLedgerConflict();
+    }
+    if(!ledgerIsCurrent([SETTINGS_KEY,PLANS_KEY])||localStorage.getItem(RECORDS_KEY)!==raw)return reportLedgerConflict();
+    writeLedgerValue(RECORDS_KEY,recordsEnvelope(next));
+    if(next!==records){
+      records.length=0;
+      for(const item of next)records.push(item);
+    }
+    return true;
+  }catch(error){reportStorageError('保存失败：'+error.message);return false;}
 }
 function persistFullRestore(records,settings,plans,force=false){
   if(storageLocked&&!force){toast('请先处理数据救援，再继续记账');return false;}
-  const previous={records:localStorage.getItem(RECORDS_KEY),settings:localStorage.getItem(SETTINGS_KEY),plans:localStorage.getItem(PLANS_KEY)};
+  if(!requireCurrentLedger())return false;
+  const writes=[[RECORDS_KEY,recordsEnvelope(records)],[SETTINGS_KEY,settings],[PLANS_KEY,plans]];
+  const previous=new Map(),written=new Map();
   try{
-    localStorage.setItem(RECORDS_KEY,JSON.stringify(recordsEnvelope(records)));
-    localStorage.setItem(SETTINGS_KEY,JSON.stringify(settings));
-    localStorage.setItem(PLANS_KEY,JSON.stringify(plans));
+    for(const [key,value] of writes){
+      const before=localStorage.getItem(key);
+      if(ledgerSnapshot.has(key)&&ledgerSnapshot.get(key)!==before)throw new Error('其他页面已更新账本，请刷新核对');
+      writeLedgerValue(key,value,written);
+      previous.set(key,before);
+    }
+    for(const [key,raw] of written)ledgerSnapshot.set(key,raw);
     return true;
   }catch(error){
-    try{[[RECORDS_KEY,previous.records],[SETTINGS_KEY,previous.settings],[PLANS_KEY,previous.plans]].forEach(([key,value])=>{if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);});}
-    catch(rollbackError){reportStorageError('完整恢复失败，且本地回滚未完成，请保留恢复前备份');return false;}
+    let restored=true;
+    for(const [key,value] of previous){
+      try{
+        if(localStorage.getItem(key)!==written.get(key)){restored=false;continue;}
+        if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);
+      }catch(rollbackError){restored=false;}
+    }
+    if(!restored){reportStorageError('完整恢复失败，且本地回滚未完成，请保留恢复前备份并刷新核对');return false;}
     reportStorageError('完整恢复失败：'+error.message);return false;
   }
 }

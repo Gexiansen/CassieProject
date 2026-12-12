@@ -1,4 +1,4 @@
-const VERSION='20261212-2';
+const VERSION='20261212-3';
 const CACHE_PREFIX='cassie-account-';
 const CACHE_NAME=CACHE_PREFIX+'v5-'+VERSION;
 const SCOPE=self.registration.scope;

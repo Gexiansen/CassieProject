@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import {access,readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
-const scope='https://example.test/CassieProject/',version='20261212-2';
+const scope='https://example.test/CassieProject/',version='20261212-3';
 const cacheName='cassie-account-v5-'+version;
 const legacyNames=[
   'cassie-account-v2','cassie-account-v3','cassie-account-v4-20260719-6',
   ...['20260722-1','20260724-1','20260725-1','20260729-1','20260729-2','20260730-1',
-    '20260730-2','20260731-1','20260801-2','20260807-1','20260812-1','20261212-1'].map(id=>'cassie-account-v5-'+id),
+    '20260730-2','20260731-1','20260801-2','20260807-1','20260812-1','20261212-1','20261212-2'].map(id=>'cassie-account-v5-'+id),
 ];
 const released=path=>new URL(path+'?v='+version,scope).href;
 const indexURL=released('index.html');
@@ -23,7 +23,7 @@ for(const file of ['index.html',...assets])await access(new URL('../docs/'+file,
 
 const listeners={},deleted=[],opened=[],cachedShell=[],cachePuts=[],messages=[];
 const cachedIndex=new Response(html),cachedAsset=new Response('cached stylesheet');
-const staleHTML=html.replaceAll(version,'20261212-1');
+const staleHTML=html.replaceAll(version,'20261212-2');
 let skipCount=0,claimCount=0,installedIndex=cachedIndex;
 let fetchImpl=async()=>{throw new Error('offline');};
 const cache={
@@ -198,7 +198,7 @@ assert.ok(opened.every(name=>name===cacheName));
 assert.equal(dispatch('./','navigate','POST'),undefined);
 assert.equal(dispatch('../another-app/'),undefined);
 assert.equal(dispatch('other.html'),undefined);
-assert.equal(dispatch('styles.css?v=20261212-1','no-cors'),undefined);
+assert.equal(dispatch('styles.css?v=20261212-2','no-cors'),undefined);
 assert.equal(dispatch('https://cdn.example.test/styles.css','no-cors'),undefined);
 
 // A stale reference in any of these files would bypass the worker's exact URL match.

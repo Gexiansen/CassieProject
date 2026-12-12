@@ -12,27 +12,110 @@ let state={records:loaded.records,view:'month',tab:'home',filtersExpanded:false,
   openYears:{[now.getFullYear()]:true},
   openMonths:{[now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')]:true},filters:defaultFilters(),planningView:'budget'};
 const REVIEW_DRAFTS_KEY='cassie_review_drafts_v1';
-function readReviewDrafts(){try{const parsed=JSON.parse(localStorage.getItem(REVIEW_DRAFTS_KEY)||'null');return parsed&&parsed.version===1&&parsed.drafts&&typeof parsed.drafts==='object'?parsed.drafts:{};}catch(error){return {};}}
-let reviewDrafts=readReviewDrafts(),reviewDraftTimer=null,reviewDraftErrorShown=false;
-let persistentError='';
+// Keep the original v1 month map for reviews. Budget drafts are local too.
+function readDrafts(){
+  const parsed=JSON.parse(localStorage.getItem(REVIEW_DRAFTS_KEY)||'null');
+  const result={version:1,drafts:{},budgets:{}};
+  if(!parsed)return result;
+  if(parsed.version!==1)throw new Error('草稿版本不受支持');
+  for(const kind of ['drafts','budgets']){
+    const fields=kind==='drafts'?['highlight','action']:['available','total'];
+    for(const [month,draft] of Object.entries(parsed[kind]||{})){
+      if(!validYearMonth(month)||!fields.every(field=>typeof draft?.[field]==='string'))throw new Error('草稿内容无效');
+      result[kind][month]=draft;
+    }
+  }
+  return result;
+}
+let drafts={version:1,drafts:{},budgets:{}},persistentError='';
+const draftSnapshot={drafts:{},budgets:{}};
+function reloadLocalDrafts(){
+  try{
+    drafts=readDrafts();
+    for(const kind of ['drafts','budgets'])draftSnapshot[kind]={...drafts[kind]};
+  }catch(error){persistentError='本地草稿读取失败：'+error.message;return false;}
+  return true;
+}
+reloadLocalDrafts();
+function resetAfterRestore(){
+  clearPendingUndos();
+  state.filters=defaultFilters();state.filtersExpanded=false;state.collapsed={};state.reviewGaps='';
+  persistentError='';
+  if(!reloadLocalDrafts())return;
+  let changed=false;
+  for(const kind of ['drafts','budgets']){
+    for(const [key,draft] of Object.entries(drafts[kind])){drafts[kind][key]={...draft,detached:true};changed=true;}
+  }
+  if(changed){
+    try{localStorage.setItem(REVIEW_DRAFTS_KEY,JSON.stringify(drafts));reloadLocalDrafts();}
+    catch(error){persistentError='已恢复账本，但旧草稿未能隔离，请核对后再保存：'+error.message;}
+  }
+}
 function persistentNoticeMarkup(){return persistentError?`<div class="persistent-notice" data-persistent-notice role="alert"><span>${esc(persistentError)}</span><button data-action="dismiss-persistent-notice" aria-label="关闭错误提示">关闭</button></div>`:'';}
 function refreshPersistentNotice(){const markup=persistentNoticeMarkup();document.querySelectorAll('[data-persistent-notice]').forEach(node=>{if(markup)node.outerHTML=markup;else node.remove();});}
-function setPersistentError(message){persistentError=String(message||'操作失败');const dialog=document.querySelector('#modals [role="dialog"]'),body=dialog&&dialog.querySelector('.sheet-body');if(body&&!body.querySelector('[data-persistent-notice]'))body.insertAdjacentHTML('afterbegin',persistentNoticeMarkup());refreshPersistentNotice();if(!document.querySelector('#app [data-persistent-notice]'))render();}
-function clearPersistentError(){persistentError='';refreshPersistentNotice();if(document.getElementById('app'))render();}
-function persistReviewDrafts(){
-  try{if(Object.keys(reviewDrafts).length)localStorage.setItem(REVIEW_DRAFTS_KEY,JSON.stringify({version:1,drafts:reviewDrafts}));else localStorage.removeItem(REVIEW_DRAFTS_KEY);reviewDraftErrorShown=false;return true;}
-  catch(error){if(!reviewDraftErrorShown){reviewDraftErrorShown=true;setPersistentError('月结草稿保存失败：'+error.message);}return false;}
+function setPersistentError(message){
+  persistentError=String(message||'操作失败');
+  refreshPersistentNotice();
+  // Reporting a failed write must not recreate the field the user is typing in.
+  const dialog=document.querySelector('#modals [role="dialog"]');
+  const body=dialog?.querySelector('.record-save-foot')||dialog?.querySelector('.sheet-body');
+  if(body&&!body.querySelector('[data-persistent-notice]'))body.insertAdjacentHTML('afterbegin',persistentNoticeMarkup());
+  if(!document.querySelector('#app [data-persistent-notice]'))document.querySelector('#app main')?.insertAdjacentHTML('afterbegin',persistentNoticeMarkup());
+}
+function clearPersistentError(){persistentError='';refreshPersistentNotice();}
+function checkedDrafts(kind,key){
+  try{
+    const current=readDrafts();
+    if(!ledgerIsCurrent([PLANS_KEY])||JSON.stringify(current[kind][key])!==JSON.stringify(draftSnapshot[kind][key])){
+      setPersistentError('其他页面修改了计划或当月草稿，本次未保存。请先复制当前输入，再刷新页面核对。');
+      return null;
+    }
+    return current;
+  }catch(error){setPersistentError('无法核对本地草稿：'+error.message);return null;}
+}
+function writeDraft(kind,key,value){
+  if(value)drafts[kind][key]=value;else delete drafts[kind][key];
+  const current=checkedDrafts(kind,key);if(!current)return false;
+  try{
+    if(value)current[kind][key]=value;else delete current[kind][key];
+    localStorage.setItem(REVIEW_DRAFTS_KEY,JSON.stringify(current));
+    if(value)draftSnapshot[kind][key]=value;else delete draftSnapshot[kind][key];
+    return true;
+  }catch(error){
+    setPersistentError('本地草稿保存失败：'+error.message);
+    return false;
+  }
+}
+function draftStatus(kind,key){
+  const draft=drafts[kind][key];
+  if(draft?.detached)return `<button class="text-btn" data-action="recover-draft" data-value="${kind}">找回导入前草稿</button>`;
+  return draft?'草稿 · 尚未正式保存':'';
+}
+function recoverDraft(kind){
+  const key=monthKey(),draft=drafts[kind]?.[key];
+  if(!draft?.detached)return;
+  const value={...draft};delete value.detached;
+  writeDraft(kind,key,value);render();
+}
+function budgetValues(budget){
+  return {available:budget?.availableCents?(budget.availableCents/100).toFixed(2):'',total:budget?.totalCents?(budget.totalCents/100).toFixed(2):''};
+}
+function saveBudgetDraft(){
+  const key=monthKey(),saved=budgetValues(decisions.budgets[key]);
+  const draft={available:document.getElementById('budgetAvailable').value,total:document.getElementById('budgetTotal').value};
+  writeDraft('budgets',key,draft.available===saved.available&&draft.total===saved.total?null:draft);
+  document.getElementById('budgetDraftStatus').innerHTML=draftStatus('budgets',key);
 }
 function saveReviewDraft(){
   const highlight=document.getElementById('reviewHighlight'),action=document.getElementById('reviewAction');if(!highlight||!action)return;
   const key=monthKey(),saved=decisions.reviews[key]||{highlight:'',action:null},draft={highlight:highlight.value.slice(0,120),action:action.value.slice(0,40)};
-  if(draft.highlight===(saved.highlight||'')&&draft.action===(saved.action?saved.action.text:''))delete reviewDrafts[key];else reviewDrafts[key]=draft;
-  clearTimeout(reviewDraftTimer);persistReviewDrafts();
+  writeDraft('drafts',key,draft.highlight===(saved.highlight||'')&&draft.action===(saved.action?saved.action.text:'')?null:draft);
+  document.getElementById('reviewDraftStatus').innerHTML=draftStatus('drafts',key)||(saved.updatedAt?'已保存':'');
 }
 
 /* ============ 计算辅助 ============ */
 function inPeriod(r){const[y,m]=r.date.split('-').map(Number);return state.view==='year'?y===state.year:y===state.year&&m-1===state.month;}
-function periodRecs(){return state.records.filter(inPeriod);}
+function periodRecs(){const today=todayStr();return state.records.filter(record=>record.date<=today&&inPeriod(record));}
 function sumType(recs){return recs.reduce((s,r)=>s+r.amountCents,0);}
 function previousComparable(type,records=state.records,year=state.year,month=state.month,view=state.view,baseDate=todayStr()){
   const[baseYear,baseMonth,baseDay]=baseDate.split('-').map(Number);
@@ -43,7 +126,7 @@ function previousComparable(type,records=state.records,year=state.year,month=sta
   }
   const previous=new Date(year,month-1,1),previousYear=previous.getFullYear(),previousMonth=previous.getMonth()+1,isCurrent=year===baseYear&&month===baseMonth-1,lastDay=new Date(previousYear,previousMonth,0).getDate(),cutoffDay=isCurrent?Math.min(baseDay,lastDay):lastDay;
   const prefix=`${previousYear}-${String(previousMonth).padStart(2,'0')}`,cutoff=`${prefix}-${String(cutoffDay).padStart(2,'0')}`;
-  const amountCents=records.filter(record=>record.date.startsWith(prefix)&&record.date<=cutoff).reduce((sum,record)=>sum+record.amountCents,0);
+  const amountCents=records.filter(record=>record.date.startsWith(prefix)&&record.date<=cutoff&&record.date<=baseDate).reduce((sum,record)=>sum+record.amountCents,0);
   return {amountCents,label:isCurrent?'上月同期':'上月'};
 }
 function filterDateBounds(range,today){
@@ -75,7 +158,8 @@ function calculateProject(project,records=state.records){
 function projectBudgetForMonth(value,decisionData=decisions){return decisionData.projects.filter(project=>project.status!=='archived'&&project.startDate.slice(0,7)===value).reduce((sum,project)=>sum+project.budgetCents,0);}
 function calculateBudget(value,records=state.records,decisionData=decisions){
   const budget=decisionData.budgets[value]||null;let spentCents=0;
-  records.forEach(record=>{if(record.date.slice(0,7)===value&&isOrdinarySpending(record))spentCents+=record.amountCents;});
+  const today=todayStr();
+  records.forEach(record=>{if(record.date<=today&&record.date.slice(0,7)===value&&isOrdinarySpending(record))spentCents+=record.amountCents;});
   return {configured:!!(budget&&budget.totalCents!==null),budget,totalCents:budget?budget.totalCents:null,spentCents,remainingCents:budget&&budget.totalCents!==null?budget.totalCents-spentCents:null,percent:budget&&budget.totalCents?spentCents/budget.totalCents*100:null};
 }
 function budgetLevel(percent){return percent===null?'':percent>=100?'over':percent>=80?'warn':'';}
@@ -89,7 +173,7 @@ function calculateGoal(goal,baseDate=todayStr()){
   return {savedCents,remainingCents,percent,recommendedCents:remainingCents?Math.ceil(remainingCents/months):0,months};
 }
 function calculateMonthReview(value,records=state.records,decisionData=decisions){
-  const monthRecords=records.filter(record=>record.date.slice(0,7)===value),expenseCents=sumType(monthRecords),budget=decisionData.budgets[value]||null,availableCents=budget&&budget.availableCents!==null&&budget.availableCents!==undefined?budget.availableCents:null;
+  const today=todayStr(),monthRecords=records.filter(record=>record.date.slice(0,7)===value&&record.date<=today),expenseCents=sumType(monthRecords),budget=decisionData.budgets[value]||null,availableCents=budget&&budget.availableCents!==null&&budget.availableCents!==undefined?budget.availableCents:null;
   let goalContributionCents=0,goalContributionCount=0;
   decisionData.goals.forEach(goal=>goal.contributions.forEach(item=>{if(item.date.slice(0,7)===value){goalContributionCents+=item.amountCents;goalContributionCount++;}}));
   const followReview=decisionData.reviews[previousMonthKey(value)]||null,followActions=followReview&&followReview.action?[followReview.action]:[];
@@ -171,7 +255,7 @@ function icon(name){
 function renderHeader(backup){
   const nav=(id,title)=>`<button class="${state.tab===id?'on':''}" data-action="set-tab" data-value="${id}"${state.tab===id?' aria-current="page"':''}>${icon(id)}${title}</button>`;
   return `<header class="top"><div class="top-inner">
-    <div class="logo"><img src="./icons/icon.svg?v=20261212-2" width="36" height="36" alt=""><h1>我的小账本</h1></div>
+    <div class="logo"><img src="./icons/icon.svg?v=20261212-3" width="36" height="36" alt=""><h1>我的小账本</h1></div>
     <nav class="tabs" aria-label="主要导航">${nav('home','首页')}${nav('details','明细')}${nav('planning','计划')}</nav>
     <button class="data-button${backup.warn||storageLocked?' notify':''}" data-action="open-data-management" aria-label="数据与备份">${icon('data')}数据</button>
     <button class="record-fab" data-action="open-add" aria-label="记一笔">${icon('add')}记一笔</button>
@@ -196,40 +280,48 @@ function render(){
 }
 
 function renderHome(backup,current){
-  const records=periodRecs(),total=sumType(records),previous=previousComparable('expense');
-  const available=decisions.budgets[monthKey()]?.availableCents;
+  const records=periodRecs(),previous=previousComparable('expense');
+  const {expenseCents:total,availableCents:available,balanceCents:balance,budget}=calculateMonthReview(monthKey(),records);
   const change=records.length&&previous.amountCents>0?(total-previous.amountCents)/previous.amountCents*100:null;
   const [whole,cents]=fmt(total).split('.');
   const summary=`<section class="card-sum" aria-label="月度概览">
-    <div class="month-nav"><button data-action="home-month" data-value="-1" aria-label="上一个月">${icon('left')}</button>
-      <b>${state.year} 年 ${state.month+1} 月</b><button data-action="home-month" data-value="1" aria-label="下一个月">${icon('right')}</button>
-      ${current?'':'<button class="back-today" data-action="go-today">回本月</button>'}</div>
-    <div class="total-label">${current?'本月':'当月'}支出</div>
-    <div class="total${whole.length>9?' long':whole.length>6?' medium':whole.length===6?' wide':''}"><span>¥</span>${whole}<small>.${cents}</small></div>
-    <div class="duo"><div>${current?'本月':'当月'}可支配<b>${available==null?'未设置':`¥${fmt(available)}`}</b></div>
-    <div>较${previous.label}<b>${change===null?'暂无对比':`${change>0?'↑ ':change<0?'↓ ':''}${Math.abs(change).toFixed(1)}%`}</b></div></div>
+    <div class="summary-hero">
+      <div class="month-nav"><button data-action="home-month" data-value="-1" aria-label="上一个月">${icon('left')}</button>
+        <b>${state.year} 年 ${state.month+1} 月</b><button data-action="home-month" data-value="1" aria-label="下一个月">${icon('right')}</button>
+        ${current?'':'<button class="back-today" data-action="go-today">回本月</button>'}</div>
+      <div class="total-label">${current?'本月':'当月'}支出</div>
+      <div class="total${whole.length>9?' long':whole.length>6?' medium':whole.length===6?' wide':''}"><span>¥</span>${whole}<small>.${cents}</small></div>
+    </div>
+    <div class="summary-metrics">
+      ${balance===null?'':`<div class="balance" title="可支配金额扣除支出和目标投入后计算">${balance<0?'超出可支配':'剩余可支配'}<b>¥${fmt(Math.abs(balance))}</b></div>`}
+      <div>${current?'本月':'当月'}可支配<b>${available===null?'未设置':`¥${fmt(available)}`}</b></div>
+      <div class="comparison">较${previous.label}<b>${change===null?'暂无对比':`${change>0?'↑ ':change<0?'↓ ':''}${Math.abs(change).toFixed(1)}%`}</b></div>
+    </div>
   </section>`;
   const notice=backup.warn&&!storageLocked?`<button class="backup-notice" data-action="open-data-management">${icon('data')}<span>${esc(backup.text)}</span>去备份 ${icon('right')}</button>`:'';
   const breakdown=spendingTypeBreakdown(records);
   return `<div class="dashboard">
-    <div class="main-col">${summary}${renderBudgetCard(current)}<div class="activity">${renderHomeProjectContext()}${renderRecent(records,current)}${notice}</div></div>
+    <div class="main-col">${summary}${renderBudgetCard(current,budget)}<div class="activity">${renderHomeProjectContext()}${renderRecent(records,current)}${notice}</div></div>
     <div class="side-col">${renderHomeCalendar()}${renderBreakdown(breakdown,records.length)}</div>
   </div>${state.records.length?renderOverview(records,breakdown):''}`;
 }
-function renderBudgetCard(current){
-  const key=monthKey(),metrics=calculateBudget(key);
+function renderBudgetCard(current,metrics){
+  const key=monthKey();
   const title=`<h3>${icon('wallet')}日常预算</h3>`;
   if(!metrics.configured)return `<section class="card budget-card unplanned"><div>${title}<p>设置${current?'本月':'当月'}预算，随时查看剩余额度</p></div>
     <button class="soft-btn" data-action="open-planning">设置预算 ${icon('right')}</button></section>`;
   const remaining=metrics.remainingCents,level=budgetLevel(metrics.percent),progress=current?monthProgress(key,todayStr()):null;
+  const daysLeft=progress?progress.monthDays-progress.elapsedDays:0;
+  const daily=daysLeft>0&&remaining>0?(remaining<daysLeft?0:Math.round(remaining/daysLeft)):null;
   const status=remaining<0?'已超出预算':remaining===0?'预算已用完':progress&&metrics.percent-progress.elapsedPercent>=10?'支出速度偏快':'节奏正常';
   return `<section class="card budget-card">
     <div class="section-head">${title}<button class="text-btn" data-action="open-planning">管理预算 ${icon('right')}</button></div>
-    <div class="budget-head"><span>${remaining<0?'超出':'剩余'}<b class="${level}">¥${fmt(Math.abs(remaining))}</b></span><span>已用 ${metrics.percent.toFixed(1)}%</span></div>
+    <div class="budget-head"><span>${remaining<0?'超出':'剩余'}<b class="${level}">¥${fmt(Math.abs(remaining))}</b></span>
+      ${daily===null?'':`<span>明起日均可用${daily?'约 ¥'+fmt(daily):'不足 ¥0.01'}</span>`}</div>
     <div class="budget-progress"><div class="fill ${level}" style="width:${Math.min(100,metrics.percent)}%"></div></div>
-    <div class="budget-caption"><span>已用 ¥${fmt(metrics.spentCents)}</span><span>总额 ¥${fmt(metrics.totalCents)}</span></div>
+    <div class="budget-caption"><span>已用 ¥${fmt(metrics.spentCents)}（${metrics.percent.toFixed(1)}%）</span><span>总额 ¥${fmt(metrics.totalCents)}</span></div>
     ${progress?`<div class="time-pace"><div class="time-progress" role="progressbar" aria-label="本月时间进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.elapsedPercent.toFixed(1)}"><div class="fill" style="width:${progress.elapsedPercent}%"></div></div>
-      <div class="budget-caption"><span>时间已过 ${progress.elapsedPercent.toFixed(0)}% · 剩余 ${Math.max(0,progress.monthDays-progress.elapsedDays)} 天</span><span class="${status==='节奏正常'?'':'warn'}">${status}</span></div></div>`:''}</section>`;
+      <div class="budget-caption"><span>时间已过 ${progress.elapsedPercent.toFixed(0)}% · ${daysLeft?`剩余 ${daysLeft} 天`:'本月最后一天'}</span><span class="${status==='节奏正常'?'':'warn'}">${status}</span></div></div>`:''}</section>`;
 }
 function recordRow(record){
   const type=getSpendingType(record.spendingType),project=projectForId(record.projectId);
@@ -243,7 +335,7 @@ function recordRow(record){
 function latestFirst(a,b){return b.date.localeCompare(a.date)||b.updatedAt.localeCompare(a.updatedAt);}
 function renderRecent(records,current){
   const rows=records.slice().sort(latestFirst).slice(0,5);
-  const empty=`<div class="empty-start"><img src="./icons/journal.svg?v=20261212-2" alt="" width="134" height="92"><b>${current?'从第一笔支出开始':'当月还没有支出记录'}</b>
+  const empty=`<div class="empty-start"><img src="./icons/journal.svg?v=20261212-3" alt="" width="134" height="92"><b>${current?'从第一笔支出开始':'当月还没有支出记录'}</b>
     ${current?'<p>点击「记一笔」，记下今天的花费</p>':'<button class="text-btn" data-action="go-today">回到本月</button>'}</div>`;
   return `<section class="card recent"><div class="section-head"><h3>${icon('history')}最近支出</h3>
     ${rows.length?`<button class="text-btn" data-action="month-details">查看全部 ${icon('right')}</button>`:''}</div>${rows.length?rows.map(recordRow).join(''):empty}</section>`;
@@ -263,9 +355,10 @@ function renderBreakdown(data,count){
 
 function renderBudgetPlanning(){
   const key=monthKey(),metrics=calculateBudget(key),budget=metrics.budget||{totalCents:null,availableCents:null},previous=decisions.budgets[previousMonthKey(key)],hasPlan=budget.totalCents!==null||(budget.availableCents!==null&&budget.availableCents!==undefined);
+  const active=drafts.budgets[key],values=active&&!active.detached?active:budgetValues(budget);
   return `<div class="card"><h3>${icon('wallet')}制定月度计划 <span class="sub">${state.year}年${state.month+1}月</span></h3><p class="planning-note">可支配金额是当月能用于支出和目标投入的钱。</p>
-    <div class="budget-form-row"><div class="name">本月可支配金额<span>用于判断计划后结余，选填</span></div><div class="money">¥<input id="budgetAvailable" type="number" inputmode="decimal" min="0.01" step="0.01" aria-label="本月可支配金额" placeholder="未设置" value="${budget.availableCents?(budget.availableCents/100).toFixed(2):''}"></div></div>
-    <div class="budget-form-row"><div class="name">本月日常预算<span>不含正式专项和专项突发支出</span></div><div class="money">¥<input id="budgetTotal" type="number" inputmode="decimal" min="0.01" step="0.01" aria-label="本月日常预算" placeholder="未设置" value="${budget.totalCents?(budget.totalCents/100).toFixed(2):''}"></div></div><div class="budget-actions">${previous&&(previous.totalCents||previous.availableCents)&&!hasPlan?`<button data-action="copy-previous-budget">复制上月计划</button>`:''}${hasPlan?`<button class="danger-outline" data-action="clear-budget">清除本月计划</button>`:''}<button class="primary" data-action="save-budget">保存月度计划</button></div></div>`;
+    <div class="budget-form-row"><div class="name">本月可支配金额<span>用于判断计划后结余，选填</span></div><div class="money">¥<input id="budgetAvailable" type="number" inputmode="decimal" min="0.01" step="0.01" aria-label="本月可支配金额" placeholder="未设置" value="${esc(values.available)}"></div></div>
+    <div class="budget-form-row"><div class="name">本月日常预算<span>不含正式专项和专项突发支出</span></div><div class="money">¥<input id="budgetTotal" type="number" inputmode="decimal" min="0.01" step="0.01" aria-label="本月日常预算" placeholder="未设置" value="${esc(values.total)}"></div></div><div id="budgetDraftStatus" class="draft-status" role="status">${draftStatus('budgets',key)}</div><div class="budget-actions">${previous&&(previous.totalCents||previous.availableCents)&&!hasPlan?`<button data-action="copy-previous-budget">复制上月计划</button>`:''}${hasPlan?`<button class="danger-outline" data-action="clear-budget">清除本月计划</button>`:''}<button class="primary" data-action="save-budget">保存月度计划</button></div></div>`;
 }
 
 function projectCardMarkup(project){
@@ -296,16 +389,26 @@ function renderGoalsPlanning(){
   return h;
 }
 
+function reviewGapMarkup(quality){
+  const key=monthKey(),open=state.reviewGaps===key;
+  if(!quality.missingDays)return open?'<p class="review-complete" role="status">已核对所有日期</p>':'';
+  const days=quality.missingDates.map(date=>{
+    const day=dateFromString(date),label=day.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
+    return `<button data-action="open-calendar-day" data-value="${date}" aria-label="补记 ${label}">${day.getDate()} 日 <small>周${'日一二三四五六'[day.getDay()]}</small></button>`;
+  }).join('');
+  return `<div class="review-gaps"><button class="soft-btn" data-action="toggle-gaps" aria-expanded="${open}" aria-controls="gapDates">${open?'收起':'查看'}未记录的 ${quality.missingDays} 天 ${icon('down')}</button>
+    <div id="gapDates"${open?'':' hidden'}><p class="planning-note">选择日期补记一笔，或确认当天无支出。</p><div class="gap-days">${days}</div></div></div>`;
+}
 function renderReviewQuality(metrics){
   const quality=metrics.quality,drivers=quality.topDrivers;
   const rows=drivers.length?drivers.map(item=>`<div class="bar-item"><div class="row"><span class="l">${esc(item.label)}<span class="cat"> · ${item.count}笔 · ${item.percent.toFixed(1)}％</span></span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${Math.min(100,item.percent)}%;background:#e77991"></div></div></div>`).join(''):'<div class="empty" style="padding:10px 0">还没有可分析的支出</div>';
-  return `<div class="card"><h3>${icon('search')}本月支出线索 <span class="sub">按备注归并</span></h3><div class="review-summary review-quality-summary"><div>记录覆盖<b>${quality.coveredDays}/${quality.reviewableDays}天</b><small>${quality.spendDays}天支出 · ${quality.confirmedNoSpendDays}天确认无支出${quality.futureDays?` · 未来${quality.futureDays}天不计入`:''}</small></div><div>支出记录<b>${quality.recordCount}笔</b><small>合计 ¥${fmt(quality.expenseCents)}</small></div><div>空备注<b>${quality.emptyNoteCount}笔</b><small>合计 ¥${fmt(quality.emptyNoteCents)}</small></div></div><p class="planning-note">仅在分析中归并明显别名，原始备注不会被改写。</p>${rows}</div>`;
+  return `<div class="card"><h3>${icon('search')}本月支出线索 <span class="sub">按备注归并</span></h3><div class="review-summary review-quality-summary"><div>记录覆盖<b>${quality.coveredDays}/${quality.reviewableDays}天</b><small>${quality.spendDays}天支出 · ${quality.confirmedNoSpendDays}天确认无支出${quality.futureDays?` · 未来${quality.futureDays}天不计入`:''}</small></div><div>支出记录<b>${quality.recordCount}笔</b><small>合计 ¥${fmt(quality.expenseCents)}</small></div><div>空备注<b>${quality.emptyNoteCount}笔</b><small>合计 ¥${fmt(quality.emptyNoteCents)}</small></div></div>${reviewGapMarkup(quality)}<p class="planning-note">仅在分析中归并明显别名，原始备注不会被改写。</p>${rows}</div>`;
 }
 
 function renderReviewPlanning(){
   const key=monthKey(),today=new Date(),currentKey=monthKey(today.getFullYear(),today.getMonth()),label=`${state.year}年${state.month+1}月`;
   if(key>currentKey)return `<div class="card"><h3>${icon('details')}月度复盘 <span class="sub">${label}</span></h3><div class="empty">这个月还没有发生<br><span style="font-size:12px;font-weight:500">到当月再根据实际支出进行复盘</span></div></div>`;
-  const metrics=calculateMonthReview(key),review=decisions.reviews[key]||{highlight:'',action:null},draft=reviewDrafts[key]||null,draftHighlight=draft?draft.highlight:review.highlight,draftAction=draft?draft.action:review.action?review.action.text:'',observations=reviewObservations(metrics);
+  const metrics=calculateMonthReview(key),review=decisions.reviews[key]||{highlight:'',action:null},draft=drafts.drafts[key]?.detached?null:drafts.drafts[key],draftHighlight=draft?draft.highlight:review.highlight,draftAction=draft?draft.action:review.action?review.action.text:'',observations=reviewObservations(metrics);
   let h=`<div class="card"><h3>${icon('chart')}本月结果 <span class="sub">${label}</span></h3><div class="review-summary"><div>可支配<b>${metrics.availableCents===null?'未设置':`¥${fmt(metrics.availableCents)}`}</b></div><div>支出<b>¥${fmt(metrics.expenseCents)}</b></div><div>剩余<b class="${metrics.balanceCents!==null&&metrics.balanceCents<0?'negative':''}">${metrics.balanceCents===null?'—':`${metrics.balanceCents<0?'-':''}¥${fmt(Math.abs(metrics.balanceCents))}`}</b></div></div><p class="planning-note" style="margin:0">目标投入：¥${fmt(metrics.goalContributionCents)}，共 ${metrics.goalContributionCount} 次。</p></div>`;
   h+=renderReviewQuality(metrics);
   h+=`<div class="card"><h3>${icon('search')}系统观察 <span class="sub">根据当前本地数据</span></h3><div class="review-observations">${observations.map(item=>`<div class="review-observation ${item.warn?'warn':''}">${item.warn?'!':'✓'} ${item.text}</div>`).join('')}</div></div>`;
@@ -314,7 +417,7 @@ function renderReviewPlanning(){
   if(!metrics.followActions.length)h+=`<div class="empty" style="padding:14px 0">上月没有设置行动事项</div>`;
   else h+=`<div class="follow-actions">${metrics.followActions.map(item=>`<button class="follow-action ${item.done?'done':''}" data-action="toggle-review-action" data-value="${followMonth}/${item.id}"><span class="check">${item.done?'✓':''}</span><span>${esc(item.text)}</span></button>`).join('')}</div>`;
   const firstAction=review.action;
-  h+=`</div><div class="card review-form"><h3>${icon('edit')}本月一个结论 ${draft?'<span class="sub">草稿已保留</span>':review.updatedAt?'<span class="sub">已保存</span>':''}</h3><div class="field"><label for="reviewHighlight">最值得记住的发现</label><textarea id="reviewHighlight" maxlength="120" placeholder="例如：外卖是本月最容易失控的支出">${esc(draftHighlight)}</textarea></div><div class="field"><label for="reviewAction">下个月只做一件事</label><div class="action-input"><span>1</span><input id="reviewAction" class="review-action-input" data-id="${firstAction?firstAction.id:''}" type="text" maxlength="40" placeholder="例如：每周外卖不超过 2 次" value="${esc(draftAction)}"></div></div><div class="budget-actions"><button class="primary" data-action="save-review">保存月度结论</button></div></div>`;
+  h+=`</div><div class="card review-form"><h3>${icon('edit')}本月一个结论 <span id="reviewDraftStatus" class="sub" role="status">${draftStatus('drafts',key)||(review.updatedAt?'已保存':'')}</span></h3><div class="field"><label for="reviewHighlight">最值得记住的发现</label><textarea id="reviewHighlight" maxlength="120" placeholder="例如：外卖是本月最容易失控的支出">${esc(draftHighlight)}</textarea></div><div class="field"><label for="reviewAction">下个月只做一件事</label><div class="action-input"><span>1</span><input id="reviewAction" class="review-action-input" data-id="${firstAction?firstAction.id:''}" type="text" maxlength="40" placeholder="例如：每周外卖不超过 2 次" value="${esc(draftAction)}"></div></div><div class="budget-actions"><button class="primary" data-action="save-review">保存月度结论</button></div></div>`;
   return h;
 }
 
@@ -426,7 +529,7 @@ function renderFilterPanel(){
 }
 
 function renderList(){
-  if(!state.records.length)return `<section class="card"><h3>${icon('details')}支出明细</h3><div class="empty-start"><img src="./icons/journal.svg?v=20261212-2" alt="" width="134" height="92"><b>还没有支出记录</b><p>点击「记一笔」记录第一笔支出</p></div></section>`;
+  if(!state.records.length)return `<section class="card"><h3>${icon('details')}支出明细</h3><div class="empty-start"><img src="./icons/journal.svg?v=20261212-3" alt="" width="134" height="92"><b>还没有支出记录</b><p>点击「记一笔」记录第一笔支出</p></div></section>`;
   const active=hasActiveFilters(),records=filterRecords(state.records,state.filters);
   let h=renderFilterPanel();
   if(active){
@@ -494,16 +597,29 @@ function togY(y){const map=hasActiveFilters()?state.collapsed:state.openYears;ma
 function togM(ym){const map=hasActiveFilters()?state.collapsed:state.openMonths;map[ym]=!map[ym];render();}
 function applyFilters(){
   const keyword=document.getElementById('filterKeyword').value.trim().slice(0,40);
-  const range=document.getElementById('filterRange').value;
-  let start=document.getElementById('filterStart').value,end=document.getElementById('filterEnd').value;
+  const range=state.filtersExpanded?document.getElementById('filterRange').value:state.filters.range;
+  let start=state.filtersExpanded?document.getElementById('filterStart').value:state.filters.start;
+  let end=state.filtersExpanded?document.getElementById('filterEnd').value:state.filters.end;
+  function invalid(message,field){document.getElementById(field).focus();toast(message);}
   if(range==='custom'){
-    if(!start&&!end){toast('请至少选择一个自定义日期');return;}
-    if(start&&!validDate(start)||end&&!validDate(end)){toast('请输入正确的日期');return;}
-    if(start&&end&&start>end){toast('开始日期不能晚于结束日期');return;}
+    if(!start&&!end)return invalid('请至少选择一个自定义日期','filterStart');
+    if(start&&!validDate(start)||end&&!validDate(end))return invalid('请输入正确的日期',start&&!validDate(start)?'filterStart':'filterEnd');
+    if(start&&end&&start>end)return invalid('开始日期不能晚于结束日期','filterEnd');
   }else{start='';end='';}
   state.filters={keyword,range,start,end};state.filtersExpanded=false;state.collapsed={};render();
 }
-function toggleFilters(){const box=document.querySelector('.filter-advanced'),button=document.querySelector('[data-action="toggle-filters"]'),willOpen=box?box.classList.contains('hidden'):!state.filtersExpanded;state.filtersExpanded=willOpen;if(box)box.classList.toggle('hidden',!willOpen);if(button){button.setAttribute('aria-expanded',String(willOpen));}}
+function toggleFilters(){
+  const box=document.querySelector('.filter-advanced'),button=document.querySelector('[data-action="toggle-filters"]');
+  state.filtersExpanded=!state.filtersExpanded;
+  if(!state.filtersExpanded){
+    document.getElementById('filterRange').value=state.filters.range;
+    document.getElementById('filterStart').value=state.filters.start;
+    document.getElementById('filterEnd').value=state.filters.end;
+    syncCustomDateFields();
+  }
+  box?.classList.toggle('hidden',!state.filtersExpanded);
+  button?.setAttribute('aria-expanded',String(state.filtersExpanded));
+}
 function syncCustomDateFields(){const range=document.getElementById('filterRange'),field=document.querySelector('.custom-date-field');if(field)field.classList.toggle('hidden',!range||range.value!=='custom');}
 function clearFilters(){state.filters=defaultFilters();state.filtersExpanded=false;state.collapsed={};render();}
 function readBudgetInput(element){
@@ -516,21 +632,28 @@ function saveBudget(){
   if(availableCents===false){toast('可支配金额最多保留两位小数');return;}if(totalCents===false){toast('日常预算最多保留两位小数');return;}
   if(availableCents===null&&totalCents===null){toast('请至少填写可支配金额或日常预算');return;}
   const key=monthKey(),old=decisions.budgets[key],nowIso=new Date().toISOString();
+  if(!checkedDrafts('budgets',key))return;
   decisions.budgets[key]={totalCents,availableCents,updatedAt:nowIso};
   if(!saveDecisions()){if(old)decisions.budgets[key]=old;else delete decisions.budgets[key];return;}
+  if(drafts.budgets[key])writeDraft('budgets',key,null);
   render();toast('本月计划已保存');
 }
 function clearBudget(){
   const key=monthKey(),old=decisions.budgets[key];if(!old)return;
+  if(!checkedDrafts('budgets',key))return;
   if(!confirm(`确定清除${state.year}年${state.month+1}月的可支配金额和日常预算吗？`))return;
   delete decisions.budgets[key];
   if(!saveDecisions()){if(old)decisions.budgets[key]=old;return;}
+  if(drafts.budgets[key])writeDraft('budgets',key,null);
   render();toast('本月计划已清除');
 }
 function copyPreviousBudget(){
   const key=monthKey(),source=decisions.budgets[previousMonthKey(key)];if(!source){toast('上月没有可复制的预算');return;}
+  if(!checkedDrafts('budgets',key))return;
+  if(drafts.budgets[key]&&!confirm('复制上月计划会替换本月未保存的草稿，确定继续吗？'))return;
   const old=decisions.budgets[key];decisions.budgets[key]={totalCents:source.totalCents??null,availableCents:source.availableCents??null,updatedAt:new Date().toISOString()};
   if(!saveDecisions()){if(old)decisions.budgets[key]=old;else delete decisions.budgets[key];return;}
+  if(drafts.budgets[key])writeDraft('budgets',key,null);
   render();toast('已复制上月计划');
 }
 function saveReview(){
@@ -538,9 +661,10 @@ function saveReview(){
   const highlight=document.getElementById('reviewHighlight').value.trim().slice(0,120),old=decisions.reviews[key]||null,nowIso=new Date().toISOString(),input=document.getElementById('reviewAction'),text=input.value.trim().slice(0,40);
   const action=text?old&&old.action&&old.action.id===input.dataset.id?{...old.action,text}:{id:uuid(),text,done:false,createdAt:nowIso,completedAt:''}:null;
   if(!highlight&&!action){toast('请至少填写一项复盘内容');return;}
+  if(!checkedDrafts('drafts',key))return;
   decisions.reviews[key]={highlight,action,updatedAt:nowIso};
   if(!saveDecisions()){if(old)decisions.reviews[key]=old;else delete decisions.reviews[key];return;}
-  delete reviewDrafts[key];clearTimeout(reviewDraftTimer);persistReviewDrafts();
+  if(drafts.drafts[key])writeDraft('drafts',key,null);
   render();toast('本月复盘已保存');
 }
 function toggleReviewAction(value){
@@ -588,7 +712,7 @@ function projectHistoryComparisonMarkup(project){
 function openProject(id){
   const project=decisions.projects.find(item=>item.id===id);if(!project)return;const metrics=calculateProject(project),breakdown=spendingTypeBreakdown(metrics.items),types=breakdown.items.filter(item=>item.amountCents>0).sort((a,b)=>b.amountCents-a.amountCents),items=[...metrics.items].sort(latestFirst),level=budgetLevel(metrics.percent);
   const stats=project.type==='travel'?`<div>天数<b>${metrics.days} 天</b></div><div>人均<b>¥${fmt(metrics.perPersonCents)}</b></div><div>人均每天<b>¥${fmt(metrics.perPersonDayCents)}</b></div>`:`<div>周期<b>${metrics.days} 天</b></div><div>记录<b>${metrics.items.length} 笔</b></div><div>${project.budgetCents?'剩余':'预算'}<b>${project.budgetCents?`¥${fmt(Math.max(0,metrics.remainingCents))}`:'未设置'}</b></div>`,budget=project.budgetCents?`<div class="budget-progress"><div class="fill ${level}" style="width:${Math.min(100,metrics.percent)}%"></div></div><div class="budget-caption"><span>预算 ¥${fmt(project.budgetCents)}</span><span>${metrics.percent.toFixed(1)}%</span></div>`:`<div class="budget-caption"><span>未设置专项预算</span><span>只统计实际支出</span></div>`;
-  let h=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="专项详情"><div class="sheet-head"><div class="r1"><div><h3>${esc(project.name)}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${project.startDate} 至 ${project.endDate} · ${PROJECT_STATUSES[project.status]}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="td-box"><div class="l">专项总花费</div><div class="n">¥${fmt(metrics.actualCents)}</div></div>${budget}<div class="project-stats">${stats}</div>${projectHistoryComparisonMarkup(project)}`;
+  let h=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="专项详情" data-project="${project.id}"><div id="sheetUndo" class="undo-bar" aria-live="polite"></div><div class="sheet-head"><div class="r1"><div><h3>${esc(project.name)}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${project.startDate} 至 ${project.endDate} · ${PROJECT_STATUSES[project.status]}</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="td-box"><div class="l">专项总花费</div><div class="n">¥${fmt(metrics.actualCents)}</div></div>${budget}<div class="project-stats">${stats}</div>${projectHistoryComparisonMarkup(project)}`;
   if(types.length){h+=`<div class="field"><label>支出属性构成</label>`;types.forEach(item=>{h+=`<div class="bar-item"><div class="row"><span class="l">${esc(item.name)}</span><span class="r">¥${fmt(item.amountCents)}</span></div><div class="track" aria-hidden="true"><div class="fill" style="width:${item.amountCents/metrics.actualCents*100}%;background:var(--${item.id})"></div></div></div>`;});h+=`</div>`;}
   h+=`<div class="field"><label>支出明细（${items.length}）</label>`;if(!items.length)h+=`<div class="empty" style="padding:14px 0">还没有关联支出</div>`;h+=items.map(recordRow).join('');h+=`</div></div></div></div>`;document.getElementById('modals').innerHTML=h;document.body.style.overflow='hidden';
 }
@@ -657,10 +781,67 @@ function setGoalStatus(value){
   if(!saveDecisions()){decisions.goals[index]=old;return;}
   render();toast(status==='paused'?'目标已暂停':status==='completed'?'目标已完成':'目标已重新启用');
 }
-let deletedUndo=null,addedUndo=null,noSpendUndo=null;
-function dismissAddedUndo(){
-  if(addedUndo){clearTimeout(addedUndo.timer);addedUndo=null;}
-  const button=document.getElementById('toastUndo');if(button.dataset.action==='undo-add')hideToast();
+// Only charge time to the undo action that is actually visible.
+const pendingUndos=[];
+let undoTimer=null,undoStarted=0;
+function pauseUndo(){
+  if(undoTimer===null)return;
+  clearTimeout(undoTimer);undoTimer=null;
+  pendingUndos.at(-1).remaining-=Date.now()-undoStarted;
+}
+function syncUndo(){
+  const dialog=document.querySelector('#modals [role="dialog"]'),inline=dialog?.querySelector('#sheetUndo');
+  const bar=document.getElementById('undoBar'),item=pendingUndos.at(-1);
+  if(dialog&&!inline){pauseUndo();bar.innerHTML='';return;}
+  if(inline)bar.innerHTML='';
+  const target=inline||bar;
+  if(!item){if(target.innerHTML)target.innerHTML='';return;}
+  const view=item.outside?`<button data-action="view-saved" data-value="${item.record.date}">查看记录</button>`:'';
+  const html=`<span>${esc(item.message)}</span>${view}<button id="toastUndo" data-action="undo-${item.type}">撤销</button>`;
+  if(target.innerHTML!==html)target.innerHTML=html;
+  if(undoTimer!==null)return;
+  undoStarted=Date.now();
+  undoTimer=setTimeout(()=>{undoTimer=null;pendingUndos.pop();syncUndo();setTimeout(syncLedgerWhenIdle,0);},Math.max(0,item.remaining));
+}
+function offerUndo(item){
+  pauseUndo();
+  pendingUndos.push({...item,remaining:item.type==='add'?5000:12000});
+  syncUndo();
+}
+function removeUndos(matches){
+  pauseUndo();
+  for(let i=pendingUndos.length-1;i>=0;i--)if(matches(pendingUndos[i]))pendingUndos.splice(i,1);
+  syncUndo();
+}
+function clearPendingUndos(){removeUndos(()=>true);}
+function dismissAddedUndo(){removeUndos(item=>item.type==='add');}
+// Recreate lists from live data, never from a saved copy of the old rows.
+const recordTrail=[];
+function rememberRecordParent(menuId){
+  const sheet=document.querySelector('#modals .sheet');
+  if(!sheet)return;
+  const {day,project}=sheet.dataset;
+  if(menuId||day||project)recordTrail.push({menuId,day,project,scrollTop:sheet.scrollTop});
+}
+function showParent({menuId,day,project,scrollTop}){
+  modalDraftGuard=null;
+  if(menuId)openRecordActions(menuId);
+  else if(day)openDayDetails(day);
+  else if(project)openProject(project);
+  const sheet=document.querySelector('#modals .sheet');
+  if(sheet)sheet.scrollTop=scrollTop;
+}
+function finishRecord(){
+  if(recordTrail.at(-1)?.menuId)recordTrail.pop();
+  if(recordTrail.length)showParent(recordTrail.pop());else closeModals();
+}
+function afterUndo(item,message){
+  removeUndos(other=>other===item);
+  const sheet=document.querySelector('#modals .sheet');
+  render();
+  if(sheet?.dataset.day||sheet?.dataset.project)showParent({...sheet.dataset,scrollTop:sheet.scrollTop});
+  toast(message);
+  setTimeout(syncLedgerWhenIdle,0);
 }
 function openRecordActions(id){
   const record=state.records.find(item=>item.id===id);if(!record)return;const spendingType=getSpendingType(record.spendingType),beneficiary=BENEFICIARIES[record.beneficiaryId]||'未标注';
@@ -672,29 +853,36 @@ function delRec(id){
   const record=state.records[index];
   const next=state.records.filter(r=>r.id!==id);
   if(!persist(next))return;
-  if(addedUndo&&addedUndo.record.id===id){clearTimeout(addedUndo.timer);addedUndo=null;}
-  if(deletedUndo)clearTimeout(deletedUndo.timer);
-  state.records=next;deletedUndo={record,index,timer:setTimeout(()=>{deletedUndo=null;},12000)};
-  render();toast('已删除一笔记录','undo-delete');
+  removeUndos(item=>item.record?.id===id);
+  state.records=next;finishRecord();render();
+  offerUndo({type:'delete',record,index,message:`已删除 ¥${fmt(record.amountCents)}`});
 }
 function undoDelete(){
-  if(!deletedUndo)return;
-  const next=[...state.records];next.splice(Math.min(deletedUndo.index,next.length),0,deletedUndo.record);
-  if(!persist(next))return;
-  clearTimeout(deletedUndo.timer);deletedUndo=null;state.records=next;render();toast('已恢复记录');
+  const item=pendingUndos.at(-1);if(item?.type!=='delete'||state.records.some(record=>record.id===item.record.id))return;
+  const next=[...state.records];next.splice(Math.min(item.index,next.length),0,item.record);
+  if(!persist(next,{undo:true}))return;
+  state.records=next;
+  if(decisions.noSpendDates.includes(item.record.date))persistNoSpendState(item.record.date,false);
+  afterUndo(item,'已恢复记录');
 }
 function undoAdd(){
-  if(!addedUndo)return;const next=state.records.filter(record=>record.id!==addedUndo.record.id);if(next.length===state.records.length)return;
-  if(!persist(next))return;const restoreDate=addedUndo.removedNoSpend?addedUndo.record.date:'';if(restoreDate&&!decisions.noSpendDates.includes(restoreDate)){const oldDates=decisions.noSpendDates;decisions.noSpendDates=[...oldDates,restoreDate].sort();if(!saveDecisions())decisions.noSpendDates=oldDates;}clearTimeout(addedUndo.timer);addedUndo=null;state.records=next;render();toast('已撤销刚才的记录');
+  const item=pendingUndos.at(-1);if(item?.type!=='add')return;
+  const next=state.records.filter(record=>record.id!==item.record.id);
+  if(next.length===state.records.length||!persist(next,{undo:true}))return;
+  state.records=next;
+  if(item.removedNoSpend&&!next.some(record=>record.date===item.record.date))persistNoSpendState(item.record.date,true);
+  afterUndo(item,'已撤销刚才的记录');
 }
 function openCalendarDay(date){
-  if(!validDate(date))return;if(date>todayStr()){toast('未来日期暂不记账');return;}
-  const records=state.records.filter(record=>record.date===date);if(records.length)openDayDetails(date);else openRecordForm(null,{date});
+  if(!validDate(date))return;
+  if(state.records.some(record=>record.date===date))openDayDetails(date);
+  else if(date>todayStr())toast('未来日期暂不记账');
+  else openRecordForm(null,{date});
 }
 function openDayDetails(date){
   const records=state.records.filter(record=>record.date===date).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),total=records.reduce((sum,record)=>sum+record.amountCents,0),label=dateFromString(date).toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'});
   const rows=records.map(recordRow).join('');
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="当日支出"><div class="sheet-head"><div class="r1"><div><h3>${icon('calendar')}${label}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${records.length} 笔支出</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="day-sheet-total">当日支出<b>¥${fmt(total)}</b></div>${rows}</div><div class="sheet-foot"><button class="save-btn e" data-action="add-for-date" data-value="${date}">＋ 再记一笔</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="当日支出" data-day="${date}"><div id="sheetUndo" class="undo-bar" aria-live="polite"></div><div class="sheet-head"><div class="r1"><div><h3>${icon('calendar')}${label}</h3><p style="font-size:12px;color:#82636f;margin-top:3px">${records.length} 笔支出</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="day-sheet-total">当日支出<b>¥${fmt(total)}</b></div>${rows}</div>${date>todayStr()?'<p class="sheet-foot planning-note">未来日期仅供纠错，请点选记录修改日期。</p>':`<div class="sheet-foot"><button class="save-btn e" data-action="add-for-date" data-value="${date}">＋ 再记一笔</button></div>`}</div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});
 }
 function persistNoSpendState(date,confirmed){
   const oldDates=decisions.noSpendDates,exists=oldDates.includes(date);if(exists===confirmed)return true;
@@ -704,11 +892,22 @@ function toggleFormNoSpend(){
   const date=recordFormDate();if(!validDate(date)||date>todayStr())return;if(state.records.some(record=>record.date===date)){toast('这天已有支出，不能标记无支出');return;}
   const exists=decisions.noSpendDates.includes(date),amount=document.getElementById('fAmt'),note=document.getElementById('fNote'),hasDraft=!exists&&!!((amount&&amount.value.trim())||(note&&note.value.trim()));
   if(hasDraft&&!form.noSpendArmed){form.noSpendArmed=true;refreshNoSpendButton();toast('已填写内容，再次点击将放弃并确认无支出');return;}
-  if(!persistNoSpendState(date,!exists))return;if(noSpendUndo)clearTimeout(noSpendUndo.timer);noSpendUndo={date,wasConfirmed:exists,timer:setTimeout(()=>{noSpendUndo=null;},12000)};
-  const selected=dateFromString(date);state.calendarAnchor=date;state.year=selected.getFullYear();state.month=selected.getMonth();if(exists){form.noSpendArmed=false;render();refreshNoSpendButton();toast('已取消无支出确认','undo-no-spend');return;}closeModals();render();toast('已确认当日无支出','undo-no-spend');
+  if(!persistNoSpendState(date,!exists))return;
+  removeUndos(item=>item.date===date);
+  selectSavedDate(date);
+  if(exists){form.noSpendArmed=false;refreshNoSpendButton();toast('已取消无支出确认');}else finishRecord();
+  render();
+  offerUndo({type:'no-spend',date,wasConfirmed:exists,message:exists?'已取消无支出确认':`${Number(date.slice(8))} 日已确认无支出`});
 }
 function undoNoSpend(){
-  if(!noSpendUndo)return;const item=noSpendUndo;if(!persistNoSpendState(item.date,item.wasConfirmed))return;clearTimeout(item.timer);noSpendUndo=null;const selected=dateFromString(item.date);state.calendarAnchor=item.date;state.year=selected.getFullYear();state.month=selected.getMonth();render();refreshNoSpendButton();toast('已恢复无支出状态');
+  const item=pendingUndos.at(-1);if(item?.type!=='no-spend')return;
+  if(!persistNoSpendState(item.date,item.wasConfirmed))return;
+  afterUndo(item,'已恢复无支出状态');
+}
+function selectSavedDate(date){
+  if(state.tab!=='home'||recordTrail.some(view=>view.day))return;
+  state.calendarAnchor=date;const selected=dateFromString(date);
+  state.year=selected.getFullYear();state.month=selected.getMonth();
 }
 
 /* ============ 记账弹窗 ============ */
@@ -741,6 +940,7 @@ function selectRecordProject(value){
   if(value&&!availableRecordProjects().some(project=>project.id===value))return;form.projectId=value;form.projectTouched=true;form.projectPickerOpen=false;renderRecordProject();renderRecordSearchSummary();renderQuickChoices();syncRecordSaveButton();
 }
 function renderRecordSearchSummary(){
+  document.getElementById('recordSceneFeedback').textContent='';
   const summary=document.getElementById('recordSearchSummary');if(!summary)return;const beneficiary=BENEFICIARIES[form.beneficiaryId]||'未标注',spendingType=getSpendingType(form.spendingType),project=projectForId(form.projectId);summary.textContent=[beneficiary,spendingType?spendingType.name:'未选属性',project?project.name:'无专项'].join(' · ');
 }
 function recordKeyboardViewportState(baseline,height,seen){
@@ -775,7 +975,7 @@ function openRecordForm(id=null,preset=null){
   form.id=record?record.id:null;
   const sourceDate=source&&validDate(source.date||'')?source.date:todayStr(),sourceProject=source&&projectForId(source.projectId),autoProject=!record&&!sourceProject?autoProjectForDate(sourceDate):null,sourceBeneficiary=prefs.beneficiaries.find(item=>item.id===(source&&source.beneficiaryId)&&(record||item.active)),defaultBeneficiary=prefs.beneficiaries.find(item=>item.id===prefs.defaultBeneficiaryId&&item.active)||prefs.beneficiaries.find(item=>item.id==='family');
   form.date=sourceDate;form.projectId=sourceProject?sourceProject.id:autoProject?autoProject.id:'';form.beneficiaryId=sourceBeneficiary?sourceBeneficiary.id:defaultBeneficiary.id;form.spendingType=source&&SPENDING_TYPES[source.spendingType]?source.spendingType:'';form.projectTouched=false;form.projectPickerOpen=false;form.quickExpanded=false;form.noSpendArmed=false;
-  const hasDateRecords=state.records.some(item=>item.date===sourceDate),confirmedNoSpend=decisions.noSpendDates.includes(sourceDate),noSpendAction=!record&&!hasDateRecords?`<button class="record-no-spend ${confirmedNoSpend?'on':''}" id="noSpendButton" data-action="toggle-form-no-spend">${confirmedNoSpend?'取消确认':'✓ 无支出'}</button>`:'',dateMarkup=record?`<div class="record-date-edit"><label for="fDate">日期</label><input id="fDate" type="date" value="${sourceDate}"></div>`:`<div class="record-date-tag">${recordDateLabel(sourceDate)}</div>`;
+  const hasDateRecords=state.records.some(item=>item.date===sourceDate),confirmedNoSpend=decisions.noSpendDates.includes(sourceDate),noSpendAction=!record&&!hasDateRecords?`<button class="record-no-spend ${confirmedNoSpend?'on':''}" id="noSpendButton" data-action="toggle-form-no-spend">${confirmedNoSpend?'取消确认':'✓ 无支出'}</button>`:'',dateMarkup=record?`<div class="record-date-edit"><label for="fDate">日期</label><input id="fDate" type="date" max="${todayStr()}" value="${sourceDate}"></div>`:`<div class="record-date-tag">${recordDateLabel(sourceDate)}</div>`;
   const h=`<div class="overlay record-overlay" data-action="close-overlay"><div class="sheet record-sheet" role="dialog" aria-modal="true" aria-label="${record?'修改记录':'新增记录'}">
     <div class="record-content"><div class="record-sticky"><div class="sheet-head"><div class="r1"><div><h3>${record?'修改支出':'快速记账'}</h3>${record?'':dateMarkup}</div><div class="record-head-actions">${noSpendAction}<button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div></div>
     <div class="record-sticky-body">${record?dateMarkup:''}
@@ -785,8 +985,8 @@ function openRecordForm(id=null,preset=null){
       <div class="record-main"><div class="field"><label for="fAmt">金额</label><div class="amount-box e"><span class="y">¥</span><input id="fAmt" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" value="${source&&source.amountCents?(source.amountCents/100).toFixed(2):''}"></div></div><div class="field"><label for="fNote">备注／搜索</label><input id="fNote" type="text" maxlength="40" enterkeyhint="done" placeholder="例如午餐" value="${source?esc(source.note||''):''}"><div class="record-note-hint" id="recordNoteHint" role="status"></div><div class="record-note-suggestions" id="recordNoteSuggestions" role="listbox" aria-label="历史备注建议" hidden></div></div></div>
       <div id="recordProject"></div></div></div>
     <div class="sheet-body record-scroll-body">
-      <div class="field" id="quickField"><label>快捷记录</label><div class="quick-picks" id="quickPicks"></div><button class="quick-picks-more" id="quickPicksMore" data-action="toggle-quick-scenes"></button></div>
-    </div></div><div class="sheet-foot record-save-foot"><button class="save-btn e" id="recordSaveButton" data-action="save-record" disabled>${record?'保存修改':'保存支出'}</button></div>
+      <div class="field" id="quickField"><label>沿用上次的记账方式</label><div class="quick-picks" id="quickPicks"></div><button class="quick-picks-more" id="quickPicksMore" data-action="toggle-quick-scenes"></button></div>
+    </div></div><div class="sheet-foot record-save-foot"><div class="record-scene-feedback" id="recordSceneFeedback" role="status"></div><button class="save-btn e" id="recordSaveButton" data-action="save-record"></button></div>
   </div></div>`;
   document.getElementById('modals').innerHTML=h;document.body.style.overflow='hidden';recordViewportBaseline=0;recordKeyboardSeen=false;
   renderRecordContext();renderRecordProject();renderRecordSearchSummary();renderSpendingTypeChoices();renderSpendingTypeHint();renderRecordNoteHint();renderRecordNoteSuggestions();renderQuickChoices();syncRecordSaveButton();refreshNoSpendButton();syncRecordViewport();document.querySelector('#modals .x').focus({preventScroll:true});const initialRecordDraft=recordDraftSnapshot();modalDraftGuard=()=>recordDraftSnapshot()!==initialRecordDraft;
@@ -803,16 +1003,19 @@ function renderQuickChoices(){
 function renderRecordNoteSuggestions(){
   const container=document.getElementById('recordNoteSuggestions'),input=document.getElementById('fNote');if(!container||!input)return;const query=input.value.trim(),normalizedQuery=normalizeQuickQuery(query);renderedNoteSuggestions=normalizedQuery?noteSuggestions(state.records,query,4).filter(item=>normalizeQuickQuery(item.note)!==normalizedQuery).slice(0,3):[];
   if(!renderedNoteSuggestions.length){container.hidden=true;container.innerHTML='';return;}
-  container.hidden=false;container.innerHTML=`<span class="record-note-suggestion-title">历史建议</span>${renderedNoteSuggestions.map((item,index)=>`<button type="button" role="option" data-action="select-note-suggestion" data-value="${index}" aria-label="使用历史备注 ${esc(item.note)}，${item.count} 次" title="${esc(item.note)}">${esc(item.note)}<span>${item.count}</span></button>`).join('')}`;
+  container.hidden=false;container.innerHTML=`<span class="record-note-suggestion-title">只填备注</span>${renderedNoteSuggestions.map((item,index)=>`<button type="button" role="option" data-action="select-note-suggestion" data-value="${index}" aria-label="只填备注 ${esc(item.note)}，${item.count} 次" title="${esc(item.note)}">${esc(item.note)}<span>${item.count}</span></button>`).join('')}`;
 }
 function applyNoteSuggestion(value){
   const item=renderedNoteSuggestions[Number(value)],input=document.getElementById('fNote');if(!item||!input)return;input.value=item.note;renderRecordNoteHint();renderRecordNoteSuggestions();renderQuickChoices();syncRecordSaveButton();}
 function toggleQuickScenes(){form.quickExpanded=!form.quickExpanded;renderQuickChoices();}
 function applyQuickScene(value){
   const scene=renderedQuickScenes[Number(value)];if(!scene||!quickSceneVisible(scene)){toast('这条快捷记录当前不可用');renderQuickChoices();return;}
+  const changed=form.beneficiaryId!==scene.beneficiaryId||form.spendingType!==scene.spendingType||form.projectId!==scene.projectId;
   form.spendingType=scene.spendingType;form.beneficiaryId=scene.beneficiaryId;form.projectId=scene.projectId;form.projectTouched=true;
   const note=document.getElementById('fNote');if(note)note.value=scene.note;
-  renderRecordContext();renderRecordProject();renderRecordSearchSummary();renderSpendingTypeChoices();renderSpendingTypeHint();renderRecordNoteHint();renderRecordNoteSuggestions();renderQuickChoices();syncRecordSaveButton();if(note)note.blur();setRecordNoteSearchMode(false);
+  renderRecordContext();renderRecordProject();renderRecordSearchSummary();renderSpendingTypeChoices();renderSpendingTypeHint();renderRecordNoteHint();renderRecordNoteSuggestions();renderQuickChoices();syncRecordSaveButton();
+  if(changed)document.getElementById('recordSceneFeedback').textContent='已沿用「'+document.getElementById('recordSearchSummary').textContent+'」';
+  if(note)note.blur();setRecordNoteSearchMode(false);
 }
 function renderSpendingTypeChoices(){
   const container=document.getElementById('spendingTypeChoices');if(!container)return;container.innerHTML=SPENDING_TYPE_IDS.map(id=>{const item=SPENDING_TYPES[id],on=form.spendingType===id;return`<button class="${on?'on':''}" aria-pressed="${on}" aria-label="${item.name}：${item.description}，例如${item.examples}" title="${item.description}，例如${item.examples}" style="--type-color:var(--${id})" data-action="select-spending-type" data-value="${id}">${icon(id)}<b>${item.name}</b></button>`;}).join('');
@@ -824,7 +1027,7 @@ function renderRecordNoteHint(){
   const container=document.getElementById('recordNoteHint'),input=document.getElementById('fNote');if(!container||!input)return;const raw=input.value.trim().replace(/\s+/g,' '),label=noteAnalysisLabel(raw);container.textContent=raw&&label!==raw?`建议统一为“${label}”，只用于月结归并，原备注会保留。`:'';
 }
 function refreshProjectForDate(){
-  const date=recordFormDate();form.date=date;refreshNoSpendButton();if(form.id||form.projectTouched){renderQuickChoices();return;}
+  const date=recordFormDate();form.date=date;refreshNoSpendButton();if(form.id||form.projectTouched){renderQuickChoices();syncRecordSaveButton();return;}
   const autoProject=autoProjectForDate(date);
   form.projectId=autoProject?autoProject.id:'';renderRecordProject();renderRecordSearchSummary();renderQuickChoices();syncRecordSaveButton();
 }
@@ -835,24 +1038,37 @@ function parsedRecordAmount(){
 }
 function syncRecordSaveButton(){
   const button=document.getElementById('recordSaveButton');if(!button)return;
-  const input=document.getElementById('fAmt'),cents=parsedRecordAmount(),ready=cents!==null&&!!SPENDING_TYPES[form.spendingType];
+  const input=document.getElementById('fAmt'),cents=parsedRecordAmount();
   const invalid=cents===null&&!!(input.value||input.validity?.badInput);
   input.setAttribute('aria-invalid',String(invalid));
-  const label=form.id?'保存修改':'保存支出';
-  button.disabled=!ready;
-  button.textContent=ready?`${label} ¥${fmt(cents)}`:invalid?'请输入正数，最多两位小数':cents!==null?'请选择支出属性':label;
+  const date=form.id&&document.getElementById('fDate'),invalidDate=date&&(!validDate(date.value)||date.value>todayStr());
+  if(date)date.setAttribute('aria-invalid',String(invalidDate));
+  const target=cents===null?'fAmt':!SPENDING_TYPES[form.spendingType]?'spendingTypeChoices':invalidDate?'fDate':'';
+  button.dataset.target=target;
+  if(target==='fAmt')button.textContent=invalid?'请输入正数，最多两位小数':'输入金额';
+  else if(target==='spendingTypeChoices')button.textContent='选择支出属性';
+  else if(target==='fDate')button.textContent='选择今天或更早的日期';
+  else button.textContent=`${form.id?'保存修改':'保存支出'} ¥${fmt(cents)}`;
+  return target;
+}
+function handleRecordSave(){
+  const target=syncRecordSaveButton();
+  if(!target){doSave();return;}
+  setRecordNoteSearchMode(false);
+  const field=document.getElementById(target);
+  const control=target==='spendingTypeChoices'?field.querySelector('button'):field;
+  control.focus({preventScroll:true});
+  field.scrollIntoView({block:'nearest'});
 }
 function readAmount(){
-  const rawAmount=document.getElementById('fAmt').value.trim();
-  if(!/^\d+(?:\.\d{1,2})?$/.test(rawAmount)){toast('金额最多保留两位小数');return false;}
-  const amountCents=Math.round(Number(rawAmount)*100);
-  if(!Number.isSafeInteger(amountCents)||amountCents<=0){toast('请输入正确的金额');return false;}
+  const amountCents=parsedRecordAmount();
+  if(amountCents===null){toast('请输入正数，最多两位小数');return false;}
   return amountCents;
 }
 function doSave(){
   const amountCents=readAmount();if(amountCents===false)return;
   const date=recordFormDate();form.date=date;
-  if(!validDate(date)||!form.id&&date>todayStr()){toast(date>todayStr()?'不能记录未来支出':'请输入正确的日期');return;}
+  if(!validDate(date)||date>todayStr()){toast(date>todayStr()?'不能记录未来支出':'请输入正确的日期');return;}
   const note=document.getElementById('fNote').value.trim().replace(/\s+/g,' ').slice(0,40);
   const projectId=projectForId(form.projectId)?form.projectId:'';
   const nowIso=new Date().toISOString(),old=form.id?state.records.find(r=>r.id===form.id):null;
@@ -864,11 +1080,18 @@ function doSave(){
   state.records=next;
   const removedNoSpend=decisions.noSpendDates.includes(date);if(removedNoSpend){const oldDates=decisions.noSpendDates;decisions.noSpendDates=oldDates.filter(item=>item!==date);if(!saveDecisions())decisions.noSpendDates=oldDates;}
   state.openYears[date.slice(0,4)]=true;state.openMonths[date.slice(0,7)]=true;
-  state.calendarAnchor=date;const savedDate=dateFromString(date);state.year=savedDate.getFullYear();state.month=savedDate.getMonth();
-  if(!old){if(addedUndo)clearTimeout(addedUndo.timer);addedUndo={record,removedNoSpend,timer:setTimeout(()=>{addedUndo=null;},5000)};}
-  closeModals();render();toast(old?'修改已保存':`已记录 ¥${fmt(record.amountCents)}`,old?'':'undo-add');
+  selectSavedDate(date);
+  removeUndos(item=>item.date===date||item.record?.id===record.id);
+  finishRecord();render();
+  if(old){toast('修改已保存');return;}
+  const outside=state.tab==='details'&&!filterRecords([record],state.filters).length;
+  offerUndo({type:'add',record,removedNoSpend,outside,message:outside?'已记录到今天':`已记录 ¥${fmt(record.amountCents)}`});
 }
-function copyRecord(id){const record=state.records.find(item=>item.id===id);if(record)openRecordForm(null,{...record,date:todayStr()});}
+function copyRecord(id){
+  const record=state.records.find(item=>item.id===id);
+  // A copy is a new expense. Resolve its project the same way as any entry for today.
+  if(record)openRecordForm(null,{...record,date:todayStr(),projectId:''});
+}
 let modalReturnFocus=null;
 let modalDraftGuard=null;
 function modalInputSnapshot(ids){return JSON.stringify(ids.map(id=>{const element=document.getElementById(id);return element?element.value:null;}));}
@@ -879,18 +1102,25 @@ function recordDraftSnapshot(){
 }
 function requestCloseModals(){
   if(modalDraftGuard&&modalDraftGuard()&&!confirm('放弃未保存的内容？'))return false;
+  if(recordTrail.length){showParent(recordTrail.pop());return true;}
   closeModals();return true;
 }
 function requestModalTransition(next){if(modalDraftGuard&&modalDraftGuard()&&!confirm('放弃未保存的内容？'))return false;modalDraftGuard=null;next();return true;}
 function syncModalState(){
   const modals=document.getElementById('modals'),app=document.getElementById('app'),dialog=modals.querySelector('[role="dialog"]'),hasModal=!!dialog;
   app.inert=hasModal;document.body.classList.toggle('modal-open',hasModal);document.body.style.overflow=hasModal?'hidden':'';
+  syncUndo();
   if(hasModal){
+    if(recordTrail.length){
+      const back=dialog.querySelector('.x');
+      if(back&&!back.classList.contains('back')){back.classList.add('back');back.setAttribute('aria-label','返回上一级');back.textContent='‹';}
+    }
     if(!modalReturnFocus&&document.activeElement instanceof HTMLElement&&!modals.contains(document.activeElement))modalReturnFocus=document.activeElement;
     if(!dialog.contains(document.activeElement)){const initial=dialog.querySelector('.x,button,input,select,textarea');if(initial)initial.focus({preventScroll:true});}
   }
 }
 function closeModals(){
+  recordTrail.length=0;
   const previous=modalReturnFocus,action=previous&&previous.dataset?previous.dataset.action:'',value=previous&&previous.dataset?previous.dataset.value:'';
   modalDraftGuard=null;
   document.getElementById('modals').innerHTML='';syncModalState();
@@ -898,6 +1128,7 @@ function closeModals(){
   restore();setTimeout(restore,0);
   modalReturnFocus=null;
   syncUpdateUI();
+  setTimeout(syncLedgerWhenIdle,0);
 }
 
 /* ============ 家庭成员管理 ============ */
@@ -916,28 +1147,74 @@ function toggleBeneficiary(id){const member=prefs.beneficiaries.find(item=>item.
 function setDefaultBeneficiary(id){if(!prefs.beneficiaries.some(item=>item.id===id&&item.active))return;const previous=cloneSettings();prefs.defaultBeneficiaryId=id;persistBeneficiaryChange(previous,'默认获益方已更新');}
 
 /* ============ 备份 ============ */
+function syncLedgerWhenIdle(){
+  if(document.visibilityState==='hidden'||document.querySelector('#modals [role="dialog"]')||hasUndo())return;
+  if(document.querySelector('.page input:focus,.page textarea:focus,.page select:focus')||
+    [...document.querySelectorAll('.page input,.page textarea')].some(field=>field.defaultValue!==field.value)||
+    [...document.querySelectorAll('.page option')].some(option=>option.selected!==option.defaultSelected))return;
+  try{
+    const meta=readBackupMeta();
+    if(ledgerIsCurrent()){
+      if(JSON.stringify(meta)!==JSON.stringify(backupMeta)){backupMeta=meta;render();}
+      return;
+    }
+    storageReadError='';recoveryError='';recoveryDownloaded=false;
+    prefs=readSettings();refreshDerivedSettings(prefs);
+    decisions=readPlans();
+    const latest=readStoredData(prefs,decisions);
+    state.records=latest.records;upgradeRequired=latest.needsUpgrade;
+    storageLocked=latest.locked||upgradeRequired;backupMeta=meta;pendingImport=null;
+    reloadLocalDrafts();
+    render();
+  }catch(error){setPersistentError('读取其他页面的改动失败，请刷新页面：'+error.message);}
+}
+window.addEventListener('storage',event=>{
+  if(event.key===null||LEDGER_KEYS.includes(event.key)||event.key===META_KEY)syncLedgerWhenIdle();
+});
+window.addEventListener('focus',syncLedgerWhenIdle);
+window.addEventListener('pageshow',syncLedgerWhenIdle);
+document.addEventListener('visibilitychange',syncLedgerWhenIdle);
+
 function openDataManagement(){
-  const backup=backupStatus(),upgrade=`<div class="rescue">检测到 schema v4 或更早版本的本地数据。v5 不会读取、覆盖或删除旧数据；可以导入转换后的 v5 备份，也可以保留旧数据并从空白 v5 账本开始。</div>`;document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据管理"><div class="sheet-head"><div class="r1"><div><h3>数据管理</h3><p style="font-size:12px;color:#82636f;margin-top:3px">账目、家庭设置和规划都保存在当前浏览器</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body">${persistentNoticeMarkup()}${upgradeRequired?upgrade:`<p class="backup-status ${backup.warn?'warn':''}">${esc(backup.text)}</p>`}${storageLocked&&!upgradeRequired?`<div class="rescue">检测到数据异常：${esc(recoveryError)}。为避免覆盖原始内容，新增、编辑和删除已暂停。</div>`:''}<div class="backup"><button data-action="import-trigger">${icon('import')}导入 v5 备份</button>${!storageLocked?`<button data-action="export">${icon('export')}导出完整备份</button>`:''}${storageLocked&&!upgradeRequired?`<button data-action="open-recovery">数据救援</button>`:''}${upgradeRequired?`<button data-action="open-start-fresh">开始空白 v5 账本</button>`:''}${!storageLocked?`<button class="family-settings" data-action="open-beneficiary-manager">${icon('people')}家庭成员 ${icon('right')}</button>`:''}</div>${updatePanel()}</div></div></div>`;document.body.style.overflow='hidden';
+  const backup=backupStatus(),upgrade=`<div class="rescue">检测到 schema v4 或更早版本的本地数据。v5 不会读取、覆盖或删除旧数据；可以导入转换后的 v5 备份，也可以保留旧数据并从空白 v5 账本开始。</div>`;document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据管理"><div class="sheet-head"><div class="r1"><div><h3>数据管理</h3><p style="font-size:12px;color:#82636f;margin-top:3px">账目、家庭设置和规划都保存在当前浏览器</p></div><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body">${persistentNoticeMarkup()}${upgradeRequired?upgrade:storageLocked?'':`<p class="backup-status ${backup.warn?'warn':''}">${esc(backup.text)}</p>`}${storageLocked&&!upgradeRequired?`<div class="rescue">检测到数据异常：${esc(recoveryError)}。为避免覆盖原始内容，新增、编辑和删除已暂停。</div>`:''}<div class="backup"><button data-action="import-trigger">${icon('import')}导入 v5 备份</button>${!storageLocked?`<button data-action="export">${icon('export')}导出完整备份</button>`:''}${storageLocked&&!upgradeRequired?`<button data-action="open-recovery">数据救援</button>`:''}${upgradeRequired?`<button data-action="open-start-fresh">开始空白 v5 账本</button>`:''}${!storageLocked?`<button class="family-settings" data-action="open-beneficiary-manager">${icon('people')}家庭成员 ${icon('right')}</button>`:''}</div>${updatePanel()}</div></div></div>`;document.body.style.overflow='hidden';
   syncUpdateUI();
 }
 function openStartFresh(){document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="开始空白 v5 账本"><div class="sheet-head"><div class="r1"><div><h3>开始空白 v5 账本</h3><p style="font-size:12px;color:#82636f;margin-top:3px">旧版本地数据会原样保留</p></div><button class="x back" data-action="open-data-management" aria-label="返回数据管理">‹</button></div></div><div class="sheet-body"><div class="rescue">新账本会从 0 笔支出和默认家庭设置开始。应用不会删除旧数据，但 v5 页面之后只读取新存储。</div><p style="font-size:13px;color:#82636f;line-height:1.7">如果还要保留历史账目，请先退出并使用一次性转换工具；确认不需要后再继续。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="confirm-start-fresh">确认开始空白账本</button></div></div></div>`;document.body.style.overflow='hidden';document.querySelector('#modals .x').focus({preventScroll:true});}
-function confirmStartFresh(){const nextSettings=defaultSettings(),nextPlans=defaultPlans();if(!persistFullRestore([],nextSettings,nextPlans,true))return;try{localStorage.removeItem(META_KEY);}catch(error){}prefs=nextSettings;decisions=nextPlans;state.records=[];refreshDerivedSettings(prefs);upgradeRequired=false;storageLocked=false;backupMeta={};closeModals();render();toast('空白 v5 账本已启用');}
-function downloadText(content,filename,type='application/json'){
-  const blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),0);
+function finishRestore(records,settings,plans,message){
+  state.records=records;prefs=settings;decisions=plans;refreshDerivedSettings(prefs);
+  pendingImport=null;storageLocked=false;upgradeRequired=false;storageReadError='';recoveryError='';recoveryDownloaded=false;backupMeta={};
+  resetAfterRestore();
+  try{localStorage.removeItem(META_KEY);}catch(error){setPersistentError('账本已恢复，但旧备份时间清除失败：'+error.message);}
+  closeModals();render();toast(message);
+}
+function confirmStartFresh(){
+  const settings=defaultSettings(),plans=defaultPlans();
+  if(!upgradeRequired||!persistFullRestore([],settings,plans,true))return;
+  finishRestore([],settings,plans,'空白 v5 账本已启用');
+}
+function downloadText(content,filename){
+  try{
+    const blob=new Blob([content],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download=filename;
+    try{a.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),0);}
+    return true;
+  }catch(error){setPersistentError('文件生成失败，请重试：'+error.message);return false;}
 }
 function exportData(prefix='完整账本备份',showToast=true){
-  downloadText(JSON.stringify(backupEnvelope(state.records,prefs,decisions),null,2),`${prefix}_${todayStr()}.json`);
+  if(storageLocked||!requireCurrentLedger())return false;
+  if(!downloadText(JSON.stringify(backupEnvelope(state.records,prefs,decisions),null,2),`${prefix}_${todayStr()}.json`))return false;
   if(showToast)toast('备份文件已生成');
+  return true;
 }
 function openBackupSavedConfirmation(){
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认备份已保存"><div class="sheet-head"><div class="r1"><div><h3>确认备份已保存</h3><p style="font-size:12px;color:#82636f;margin-top:3px">恢复前保护当前账本</p></div><button class="x back" data-action="open-import-preview" aria-label="返回导入预览">‹</button></div></div><div class="sheet-body"><p style="font-size:14px;color:#82636f;line-height:1.7">备份文件已经生成。请先在手机“文件”或浏览器下载记录中确认文件真实存在，再继续。</p><div class="rescue" style="margin-top:12px">确认后会立即用待导入文件完整替换当前账本。</div></div><div class="sheet-foot"><button class="save-btn e" data-action="confirm-backup-saved">已保存，继续恢复</button></div></div></div>`;
+  const artifact=storageLocked?'账本原始数据':'导入前完整备份';
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认备份已保存"><div class="sheet-head"><div class="r1"><div><h3>确认备份已保存</h3><p style="font-size:12px;color:#82636f;margin-top:3px">恢复前保护当前账本</p></div><button class="x back" data-action="open-import-preview" aria-label="返回导入预览">‹</button></div></div><div class="sheet-body"><p style="font-size:14px;color:#82636f;line-height:1.7">已生成「${artifact}」文件。请先在手机「文件」或浏览器下载记录中确认文件真实存在，再继续。</p><div class="rescue" style="margin-top:12px">确认后会立即用待导入文件完整替换当前账本。</div></div><div class="sheet-foot"><button class="save-btn e" data-action="confirm-backup-saved">已保存，继续恢复</button></div></div></div>`;
   document.body.style.overflow='hidden';
 }
 function startExport(){
-  exportData('完整账本备份',false);
-  backupMeta={lastBackupAt:new Date().toISOString(),recordCount:state.records.length,settingsUpdatedAt:prefs.updatedAt,plansUpdatedAt:decisions.updatedAt};
-  try{localStorage.setItem(META_KEY,JSON.stringify(backupMeta));}
+  if(!exportData('完整账本备份',false))return;
+  const meta={lastBackupAt:new Date().toISOString(),recordCount:state.records.length,settingsUpdatedAt:prefs.updatedAt,plansUpdatedAt:decisions.updatedAt};
+  try{localStorage.setItem(META_KEY,JSON.stringify(meta));backupMeta=meta;}
   catch(error){closeModals();setPersistentError('备份已生成，但备份时间记录失败：'+error.message);return;}
   closeModals();render();toast('备份文件已生成');
 }
@@ -946,17 +1223,22 @@ function confirmBackupSaved(){
   applyImport('full',true);
 }
 function openRecovery(){
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据救援"><div class="sheet-head"><div class="r1"><h3>数据救援</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="rescue">检测结果：${esc(recoveryError)}。当前成功读取 ${state.records.length} 笔有效记录。</div><p style="font-size:13px;color:#82636f;line-height:1.7">请先下载未经处理的原始内容。确认文件已经保存后，才能用当前有效记录重建本地账本。</p></div><div class="sheet-foot"><div class="backup"><button data-action="download-recovery">⬇️ 下载原始数据</button><button data-action="accept-recovery">保留有效记录</button></div></div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="数据救援"><div class="sheet-head"><div class="r1"><h3>数据救援</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><div class="rescue">检测结果：${esc(recoveryError)}。当前成功读取 ${state.records.length} 笔有效记录。</div><p style="font-size:13px;color:#82636f;line-height:1.7">请先下载账目、家庭设置和规划的原始数据。此文件用于排查和救援，不能直接作为完整备份导入。确认已保存后，再用有效记录重建账本。</p></div><div class="sheet-foot"><div class="backup"><button data-action="download-recovery">⬇️ 下载原始数据</button><button data-action="accept-recovery">保留有效记录</button></div></div></div></div>`;
   document.body.style.overflow='hidden';
 }
 function downloadRecovery(showToast=true){
-  downloadText(recoveryRaw||'',`账本原始数据_${todayStr()}.json`,'text/plain');recoveryDownloaded=true;
-  if(showToast)toast('原始数据已下载，请妥善保存');
+  if(!storageLocked||upgradeRequired||!requireCurrentLedger())return false;
+  // Preserve all three v5 strings, including malformed JSON and valid related data.
+  const rescue={schemaVersion:SCHEMA_VERSION,exportedAt:new Date().toISOString(),raw:Object.fromEntries(ledgerSnapshot)};
+  recoveryDownloaded=downloadText(JSON.stringify(rescue,null,2),`账本原始数据_${todayStr()}.json`);
+  if(recoveryDownloaded&&showToast)toast('请确认原始数据文件已保存');
+  return recoveryDownloaded;
 }
 function acceptRecovery(){
   if(!recoveryDownloaded){toast('请先下载原始数据');return;}
+  if(!confirm('请确认原始数据文件已经保存。继续将仅保留有效记录，替换本机异常账本。'))return;
   if(!persistFullRestore(state.records,prefs,decisions,true))return;
-  storageLocked=false;recoveryRaw='';recoveryError='';recoveryDownloaded=false;closeModals();render();toast('已用有效记录重建账本');
+  finishRestore(state.records,prefs,decisions,'已用有效记录重建账本');
 }
 let pendingImport=null;
 function parseBackup(parsed,name=''){
@@ -976,23 +1258,40 @@ document.getElementById('importFile').addEventListener('change',function(e){
   reader.readAsText(file);e.target.value='';
 });
 function openImportPreview(){
+  pendingImport.protected=false;
   const records=pendingImport.records,dates=records.map(r=>r.date).sort(),span=dates.length?`${dates[0]} 至 ${dates[dates.length-1]}`:'无记录';
   const expense=sumType(records);
   const exportedAt=pendingImport.source.exportedAt&&Number.isFinite(Date.parse(pendingImport.source.exportedAt))?new Date(pendingImport.source.exportedAt).toLocaleString('zh-CN'):'未提供';
   const settings=pendingImport.settings,plans=pendingImport.plans;
-  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认导入"><div class="sheet-head"><div class="r1"><h3>确认完整恢复</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><p style="font-size:13px;color:#82636f;line-height:1.7">文件：${esc(pendingImport.source.name)}<br>格式：${pendingImport.source.format}<br>导出时间：${exportedAt}<br>日期范围：${span}</p><div class="summary-grid"><div>支出记录<b>${records.length} 笔</b></div><div>支出合计<b>¥${fmt(expense)}</b></div><div>家庭成员<b>${settings.beneficiaries.length} 个</b></div><div>支出属性<b>4 种</b></div><div>正式专项<b>${plans.projects.length} 个</b></div><div>财务目标<b>${plans.goals.length} 个</b></div></div><p style="font-size:12px;color:#82636f;line-height:1.6;margin-top:12px">恢复会完整替换当前 v5 账目、家庭设置和规划。当前已有 v5 数据时，会先生成保护备份，并在你确认文件真实保存后继续。</p></div><div class="sheet-foot"><button class="save-btn e" data-action="apply-import" data-value="full">确认完整恢复</button></div></div></div>`;
+  document.getElementById('modals').innerHTML=`<div class="overlay" data-action="close-overlay"><div class="sheet" role="dialog" aria-modal="true" aria-label="确认导入"><div class="sheet-head"><div class="r1"><h3>确认完整恢复</h3><button class="x" data-action="close-modal" aria-label="关闭">✕</button></div></div><div class="sheet-body"><p style="font-size:13px;color:#82636f;line-height:1.7">文件：${esc(pendingImport.source.name)}<br>格式：${pendingImport.source.format}<br>导出时间：${exportedAt}<br>日期范围：${span}</p><div class="summary-grid"><div>支出记录<b>${records.length} 笔</b></div><div>支出合计<b>¥${fmt(expense)}</b></div><div>家庭成员<b>${settings.beneficiaries.length} 个</b></div><div>支出属性<b>4 种</b></div><div>正式专项<b>${plans.projects.length} 个</b></div><div>财务目标<b>${plans.goals.length} 个</b></div></div><p style="font-size:12px;color:#82636f;line-height:1.6;margin-top:12px">恢复会完整替换当前 v5 账目、家庭设置和规划。${storageLocked&&!upgradeRequired?'当前账本有异常，恢复前会先下载账本原始数据。此文件仅供救援，不能直接导入。请确认文件已保存后再继续。':upgradeRequired?'旧版账本会原样保留。':'当前已有 v5 数据时，会先生成保护备份，并在你确认文件已保存后继续。'}</p></div><div class="sheet-foot"><button class="save-btn e" data-action="apply-import" data-value="full">确认完整恢复</button></div></div></div>`;
   document.body.style.overflow='hidden';
 }
 function applyImport(mode,backupConfirmed=false){
-  if(!pendingImport||mode!=='full')return;
-  if(!backupConfirmed&&!storageLocked&&(state.records.length||hasCustomSettings()||hasDecisionData())){exportData('导入前完整备份',false);openBackupSavedConfirmation();return;}
+  if(!pendingImport||mode!=='full'||!requireCurrentLedger())return;
+  const rescue=storageLocked&&!upgradeRequired;
+  if((rescue||state.records.length||hasCustomSettings()||hasDecisionData())&&(!backupConfirmed||!pendingImport.protected)){
+    pendingImport.protected=rescue?downloadRecovery(false):exportData('导入前完整备份',false);
+    if(pendingImport.protected)openBackupSavedConfirmation();
+    return;
+  }
   if(!persistFullRestore(pendingImport.records,pendingImport.settings,pendingImport.plans,true))return;
-  const count=pendingImport.records.length;state.records=pendingImport.records;prefs=pendingImport.settings;decisions=pendingImport.plans;refreshDerivedSettings(prefs);pendingImport=null;storageLocked=false;upgradeRequired=false;recoveryRaw='';recoveryError='';recoveryDownloaded=false;backupMeta={};try{localStorage.removeItem(META_KEY);}catch(error){}
-  closeModals();render();toast(`完整恢复成功，共 ${count} 笔`);
+  finishRestore(pendingImport.records,pendingImport.settings,pendingImport.plans,`完整恢复成功，共 ${pendingImport.records.length} 笔`);
 }
 let toastTimer;
-function hideToast(){const t=document.getElementById('toast'),button=document.getElementById('toastUndo');clearTimeout(toastTimer);t.classList.remove('show','undo');button.dataset.action='';}
-function toast(msg,undoAction=''){const t=document.getElementById('toast'),button=document.getElementById('toastUndo');document.getElementById('toastMsg').textContent=msg;button.dataset.action=undoAction;t.classList.toggle('undo',!!undoAction);t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(hideToast,undoAction==='undo-add'?5000:undoAction?12000:1800);}
+function hideToast(){clearTimeout(toastTimer);document.getElementById('toast').classList.remove('show');}
+function toast(msg){
+  hideToast();document.getElementById('toastMsg').textContent=msg;
+  document.getElementById('toast').classList.add('show');
+  toastTimer=setTimeout(hideToast,2200);
+}
+const ledgerWrites=new Set([
+  'save-record','delete-record','toggle-form-no-spend','undo-add','undo-delete','undo-no-spend',
+  'save-budget','clear-budget','copy-previous-budget','save-review','toggle-review-action',
+  'save-project','set-current-project','set-project-status','save-goal','set-goal-status',
+  'save-contribution','delete-contribution','save-beneficiary-name','move-beneficiary',
+  'toggle-beneficiary','set-default-beneficiary','apply-import','confirm-backup-saved',
+  'accept-recovery','confirm-start-fresh'
+]);
 
 document.addEventListener('click',event=>{
   const el=event.target.closest('[data-action]');if(!el)return;
@@ -1008,10 +1307,12 @@ document.addEventListener('click',event=>{
     'calendar-shift':()=>shiftCalendar(Number(value)),'calendar-view':()=>setCalendarView(value),'home-month':()=>shiftHomeMonth(Number(value)),'month-details':showMonthDetails,'open-calendar-day':()=>openCalendarDay(value),
     'toggle-year':()=>togY(value),'toggle-month':()=>togM(value),
     'toggle-filters':toggleFilters,'clear-filters':clearFilters,'save-budget':saveBudget,'clear-budget':clearBudget,'copy-previous-budget':copyPreviousBudget,
-    'open-add':()=>openRecordForm(),'add-for-date':()=>openRecordForm(null,{date:value}),'open-record-actions':()=>openRecordActions(value),'edit-record':()=>openRecordForm(value),'copy-record':()=>copyRecord(value),'delete-record':()=>{closeModals();delRec(value);},
+    'open-add':()=>openRecordForm(),'add-for-date':()=>openRecordForm(null,{date:value}),'open-record-actions':()=>openRecordActions(value),'edit-record':()=>openRecordForm(value),'copy-record':()=>copyRecord(value),'delete-record':()=>delRec(value),
     'undo-delete':undoDelete,'undo-add':undoAdd,'undo-no-spend':undoNoSpend,'close-modal':requestCloseModals,'close-overlay':requestCloseModals,
     'select-record-context':()=>selectRecordContext(value),'select-record-project':()=>selectRecordProject(value||''),'toggle-project-picker':toggleProjectPicker,'select-spending-type':()=>selectSpendingType(value),'select-quick-scene':()=>applyQuickScene(value),'select-note-suggestion':()=>applyNoteSuggestion(value),'toggle-quick-scenes':toggleQuickScenes,
-    'toggle-form-no-spend':toggleFormNoSpend,'save-record':doSave,
+    'toggle-form-no-spend':toggleFormNoSpend,'save-record':handleRecordSave,
+    'view-saved':()=>openDayDetails(value),'recover-draft':()=>recoverDraft(value),
+    'toggle-gaps':()=>{state.reviewGaps=state.reviewGaps===monthKey()?'':monthKey();render();},
     'check-update':checkForUpdate,'apply-update':applyUpdate,
     'open-data-management':openDataManagement,'open-start-fresh':openStartFresh,'confirm-start-fresh':confirmStartFresh,
     'open-beneficiary-manager':()=>requestModalTransition(openBeneficiaryManager),'open-beneficiary-name':()=>openBeneficiaryNameForm(value),'save-beneficiary-name':saveBeneficiaryName,'move-beneficiary':()=>moveBeneficiary(value),'toggle-beneficiary':()=>toggleBeneficiary(value),'set-default-beneficiary':()=>setDefaultBeneficiary(value),
@@ -1020,8 +1321,18 @@ document.addEventListener('click',event=>{
     'accept-recovery':acceptRecovery,'dismiss-persistent-notice':clearPersistentError
   };
   if(!actions[action])return;
-  if(document.querySelector('.toast.show:not(.undo)'))hideToast();
+  if(document.querySelector('.toast.show'))hideToast();
+  if(hadModal&&(action==='open-record-actions'||action==='add-for-date'))rememberRecordParent();
+  if(!storageLocked&&(action==='edit-record'||action==='copy-record'))rememberRecordParent(value);
   const focused=document.activeElement===el;
+  if(navigator.locks&&ledgerWrites.has(action)&&!(action==='save-record'&&syncRecordSaveButton())){
+    // Read and write the ledger in one turn of this origin's lock. A double
+    // tap may have already closed the original dialog by the time we run.
+    navigator.locks.request('cassie-ledger-v5-write',()=>{
+      if(el.isConnected&&el.dataset.action===action)actions[action]();
+    }).catch(error=>setPersistentError('操作未完成，请核对后重试：'+error.message));
+    return;
+  }
   actions[action]();
   if(!hadModal&&document.querySelector('#modals [role="dialog"]'))modalReturnFocus=el;
   if(hadModal&&focused&&!el.isConnected&&action.startsWith('select-')){
@@ -1029,13 +1340,14 @@ document.addEventListener('click',event=>{
     next?.focus({preventScroll:true});
   }
 });
+document.addEventListener('input',event=>{if(event.target.id==='budgetAvailable'||event.target.id==='budgetTotal')saveBudgetDraft();});
 document.addEventListener('submit',event=>{if(event.target.id==='filterForm'){event.preventDefault();applyFilters();}});
 document.addEventListener('change',event=>{if(event.target.id==='fDate')refreshProjectForDate();if(event.target.id==='filterRange')syncCustomDateFields();if(event.target.id==='projectType'){const field=document.getElementById('projectPeopleField');if(field)field.style.display=event.target.value==='travel'?'block':'none';renderProjectReference(event.target.value);}});
 document.addEventListener('input',event=>{if(event.target.id==='reviewHighlight'||event.target.id==='reviewAction')saveReviewDraft();if(event.target.id==='fAmt'||event.target.id==='fNote'){if(form.noSpendArmed){form.noSpendArmed=false;refreshNoSpendButton();}if(event.target.id==='fNote'){form.quickExpanded=false;renderRecordNoteHint();renderRecordNoteSuggestions();renderQuickChoices();}syncRecordSaveButton();}});
 document.addEventListener('pointerdown',event=>{if(document.activeElement&&document.activeElement.id==='fNote'&&event.target.closest('[data-action="select-quick-scene"]'))event.preventDefault();});
 document.addEventListener('pointerdown',event=>{if(document.activeElement&&document.activeElement.id==='fNote'&&event.target.closest('[data-action="select-note-suggestion"]'))event.preventDefault();});
 document.addEventListener('pointerdown',event=>{
-  if(document.activeElement?.id==='fNote'&&event.target.closest('#recordSaveButton, #quickPicksMore'))event.preventDefault();
+  if(document.activeElement?.id==='fNote'&&event.target.closest('#recordSaveButton, #quickPicksMore, #modals .x'))event.preventDefault();
 });
 document.addEventListener('focusin',event=>{if(event.target.id==='fNote'&&window.matchMedia('(pointer:coarse), (max-width:639px)').matches)setRecordNoteSearchMode(true);});
 document.addEventListener('focusout',event=>{if(event.target.id==='fNote')setRecordNoteSearchMode(false);});
@@ -1077,7 +1389,7 @@ function syncUpdateUI(){
     else notice.dataset.action='apply-update';
   }
 }
-function hasUndo(){return !!(addedUndo||deletedUndo||noSpendUndo);}
+function hasUndo(){return pendingUndos.length>0;}
 function applyUpdate(){
   if(!readyVersion||reloading)return;
   const changed=[...document.querySelectorAll('.page input,.page textarea')].some(field=>field.defaultValue!==field.value)

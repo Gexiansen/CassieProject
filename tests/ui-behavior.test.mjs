@@ -1,48 +1,6 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import vm from 'node:vm';
-
-const scripts=await Promise.all(['model','storage','app'].map(async name=>
-  new vm.Script(await readFile(new URL(`../docs/js/${name}.js`,import.meta.url),'utf8'),{filename:name+'.js'})));
-
-// Keep each case in a fresh page with in-memory storage. Only the fields used by
-// the handlers are simulated; assertions inspect their markup and saved records.
-function page(serviceWorker){
-  const elements=new Map(),storage=new Map(),events={};
-  let reloads=0;
-  function field(id){
-    if(id==='checkUpdate'&&!field('modals').innerHTML?.includes('id="checkUpdate"'))return null;
-    if(!elements.has(id))elements.set(id,{
-      value:'',dataset:{},style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},
-      setAttribute(){},addEventListener(){},focus(){},querySelector(){return null;},querySelectorAll(){return [];},
-    });
-    return elements.get(id);
-  }
-  const app=vm.createContext({
-    document:{body:field('body'),getElementById:field,visibilityState:'visible',
-      addEventListener(type,fn){events[type]=fn;},querySelectorAll:()=>[],
-      querySelector(selector){
-        if(selector==='meta[name="app-version"]')return {content:'20260101-1'};
-        if(selector==='#modals [role="dialog"]'&&field('modals').innerHTML?.includes('role="dialog"'))return field('modals');
-        return selector==='#modals .x'?field('close'):null;
-      }},
-    localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
-    window:{addEventListener(){},scrollTo(){},scrollY:0},navigator:serviceWorker?{serviceWorker,onLine:true}:{},
-    URLSearchParams,location:{protocol:'https:',reload(){reloads++;}},MutationObserver:class{observe(){}},
-    setTimeout(){},clearTimeout(){},
-  });
-  for(const script of scripts)script.runInContext(app);
-  const {state,prefs,form}=vm.runInContext('({state,prefs,form})',app);
-  prefs.beneficiaries.find(member=>member.id==='wife').active=false;
-  const stamp='2025-11-03T00:00:00.000Z';
-  state.records=[{id:'sample',date:'2025-11-03',spendingType:'fixed',amountCents:10000,
-    beneficiaryId:'wife',note:'房租',projectId:'',createdAt:stamp,updatedAt:stamp}];
-  field('fDate').value='2025-11-03';
-  field('fAmt').value='100';
-  field('fNote').value='房租';
-  return {app,field,state,form,events,reloads:()=>reloads,saved:()=>JSON.parse(storage.get('cassie_records_v5')).records[0]};
-}
+import {page} from './page.mjs';
 
 test('筛选后可独立折叠月和年，清空后恢复筛选前的展开状态',()=>{
   const {app,field,state}=page();
@@ -197,4 +155,128 @@ test('手动检查更新区分离线与检查失败，并允许重试',async()=>
   await new Promise(setImmediate);
   assert.match(field('updateStatus').textContent,/重试/);
   assert.equal(field('checkUpdate').disabled,false);
+});
+
+test('日期筛选收起后丢弃未应用的日期，校验错误保持面板展开',()=>{
+  const {app,field,state}=page();
+  app.setTab('details');
+  app.toggleFilters();
+  field('filterRange').value='custom';
+  field('filterKeyword').value='房租';
+  app.applyFilters();
+  assert.match(field('toastMsg').textContent,/至少选择/);
+  assert.equal(state.filtersExpanded,true);
+  app.toggleFilters();
+  assert.equal(field('filterRange').value,'all');
+  app.applyFilters();
+  assert.equal(state.filters.keyword,'房租');
+  assert.match(field('app').innerHTML,/全部日期 · 1 笔/);
+  app.toggleFilters();
+  field('filterRange').value='custom';
+  field('filterStart').value='2025-11-30';
+  field('filterEnd').value='2025-11-01';
+  app.applyFilters();
+  assert.match(field('toastMsg').textContent,/开始日期不能晚于结束日期/);
+  assert.equal(state.filters.range,'all');
+});
+
+test('已存在的未来账目可纠错，不计入首页、预算和两处月结，编辑不能再次写入未来',()=>{
+  const {app,field,state,storage}=page();
+  app.todayStr=()=>'2025-11-02';
+  state.year=2025;state.month=10;state.calendarAnchor=app.todayStr();state.calendarExpanded=true;
+  app.render();
+  assert.match(field('app').innerHTML,/11月3日，支出 100.00 元/);
+  assert.equal(app.periodRecs().length,0);
+  const review=app.calculateMonthReview('2025-11');
+  assert.equal(review.budget.spentCents,0);
+  assert.equal(review.expenseCents,0);
+  assert.equal(review.quality.expenseCents,0);
+  app.openCalendarDay('2025-11-03');
+  assert.match(field('modals').innerHTML,/未来日期仅供纠错/);
+  assert.doesNotMatch(field('modals').innerHTML,/add-for-date/);
+  app.openRecordForm('sample');
+  app.doSave();
+  assert.equal(storage.has('cassie_records_v5'),false);
+  field('fDate').value=app.todayStr();
+  app.doSave();
+  assert.equal(app.calculateMonthReview('2025-11').quality.expenseCents,10000);
+});
+
+test('普通提示不会挤掉撤销，连续删除可从最近一次依次恢复',()=>{
+  const {app,field,state}=page();
+  state.records.push({...state.records[0],id:'second',amountCents:3600});
+  app.delRec('sample');
+  app.openCalendarDay('2999-01-01');
+  assert.match(field('toastMsg').textContent,/未来日期/);
+  assert.match(field('undoBar').innerHTML,/undo-delete/);
+  app.delRec('second');
+  assert.match(field('undoBar').innerHTML,/36.00/);
+  app.undoDelete();
+  assert.equal(state.records[0].id,'second');
+  assert.match(field('undoBar').innerHTML,/100.00/);
+  app.undoDelete();
+  assert.equal(state.records.length,2);
+  assert.equal(state.records[0].id,'sample');
+  assert.equal(app.hasUndo(),false);
+});
+
+test('月结逐日核对只列已过去且未记录的日期，确认及撤销实时更新',()=>{
+  const {app,field,run,state}=page();
+  app.todayStr=()=>'2025-11-04';
+  Object.assign(state,{year:2025,month:10,tab:'planning',planningView:'summary',reviewGaps:'2025-11'});
+  run("decisions.noSpendDates=['2025-11-01']");
+  const gaps=()=>[...app.calculateMonthReview('2025-11').quality.missingDates];
+  assert.deepEqual(gaps(),['2025-11-02','2025-11-04']);
+  assert.match(app.renderReviewQuality(app.calculateMonthReview('2025-11')),/收起未记录的 2 天/);
+  field('fDate').value='2025-11-02';
+  field('fAmt').value='';field('fNote').value='';
+  app.openCalendarDay('2025-11-02');app.toggleFormNoSpend();
+  assert.deepEqual(gaps(),['2025-11-04']);
+  assert.equal(state.planningView,'summary');
+  app.undoNoSpend();
+  assert.deepEqual(gaps(),['2025-11-02','2025-11-04']);
+  assert.equal(app.calculateMonthReview('2024-02').quality.missingDates.at(-1),'2024-02-29');
+});
+
+test('按月保留预算草稿，正式保存前不参与统计，失败后仍能继续输入',()=>{
+  const {app,field,run,state,storage}=page();
+  state.year=2025;state.month=10;
+  app.setTab('planning');
+  field('budgetAvailable').value='10000';
+  field('budgetTotal').value='5200';
+  const write=app.localStorage.setItem;
+  app.localStorage.setItem=()=>{throw new Error('quota exceeded');};
+  app.saveBudgetDraft();
+  assert.match(run('persistentError'),/草稿保存失败/);
+  assert.match(app.renderBudgetPlanning(),/value="5200"/);
+  app.localStorage.setItem=write;
+  field('budgetTotal').value='5100';
+  app.saveBudgetDraft();
+  app.shift(-1);
+  assert.doesNotMatch(field('app').innerHTML,/value="5100"/);
+  app.reloadLocalDrafts();app.shift(1);
+  assert.match(field('app').innerHTML,/value="5100"/);
+  assert.equal(app.calculateBudget('2025-11').configured,false);
+  app.saveBudget();
+  assert.equal(app.calculateBudget('2025-11').totalCents,510000);
+  assert.deepEqual(JSON.parse(storage.get('cassie_review_drafts_v1')).budgets,{});
+});
+
+test('恢复后优先展示备份中的正式月结，原草稿需要主动找回，清空旧撤销机会',()=>{
+  const {app,field,run,state,storage}=page();
+  state.year=2025;state.month=10;
+  storage.set('cassie_review_drafts_v1',JSON.stringify({version:1,drafts:{'2025-11':{highlight:'旧草稿',action:'买菜'}}}));
+  app.reloadLocalDrafts();
+  assert.match(app.renderReviewPlanning(),/旧草稿/);
+  app.delRec('sample');
+  run("decisions.reviews['2025-11']={highlight:'正式结论',action:null}");
+  app.resetAfterRestore();app.reloadLocalDrafts();
+  assert.equal(app.hasUndo(),false);
+  assert.match(app.renderReviewPlanning(),/正式结论/);
+  assert.doesNotMatch(app.renderReviewPlanning(),/旧草稿/);
+  assert.match(app.renderReviewPlanning(),/找回导入前草稿/);
+  app.recoverDraft('drafts');
+  assert.match(app.renderReviewPlanning(),/旧草稿/);
+  assert.equal(run("decisions.reviews['2025-11'].highlight"),'正式结论');
+  assert.equal(field('undoBar').innerHTML,'');
 });
